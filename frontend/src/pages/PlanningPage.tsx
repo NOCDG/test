@@ -7,12 +7,12 @@ import {
 import './planning.css'
 
 type Garde = {
-  id:number; date:string; slot:'JOUR'|'NUIT'; is_weekend:boolean; is_holiday:boolean; equipe_id:number;
+  id:number; date:string; slot:'JOUR'|'NUIT'; is_weekend:boolean; is_holiday:boolean; equipe_id:number|null;
 }
-type Piquet = { id:number; code:string; libelle:string; is_astreinte?:boolean }
-type Equipe = { id:number; code:string; libelle:string; couleur?:string }
-type Affectation = { id:number; garde_id:number; piquet_id:number; personnel_id:number; created_at:string }
-type Personnel = { id:number; nom:string; prenom:string; equipe_id?:number }
+type Piquet = { id:number; nom:string; description?:string|null; /* compat */ code?:string; libelle?:string; is_astreinte?:boolean }
+type Equipe = { id:number; nom:string; couleur?:string|null; /* compat */ code?:string; libelle?:string }
+type Affectation = { id:number; garde_id:number; piquet_id:number; personnel_id:number; created_at?:string }
+type Personnel = { id:number; nom:string; prenom:string; equipe_id?:number|null }
 
 export default function PlanningPage(){
   const now = new Date()
@@ -26,23 +26,21 @@ export default function PlanningPage(){
   const [affByGarde, setAffByGarde] = useState<Record<number, Affectation[]>>({})
   const [allPersonnels, setAllPersonnels] = useState<Personnel[]>([])
 
+  const filteredGardes = useMemo(() => {
+    if (!equipeId) return gardes
+    const eid = Number(equipeId)
+    return gardes.filter(g => g.equipe_id === eid)
+  }, [gardes, equipeId])
 
-const filteredGardes = useMemo(() => {
-  if (!equipeId) return gardes
-  const eid = Number(equipeId)
-  return gardes.filter(g => g.equipe_id === eid)
-}, [gardes, equipeId])
-
-// remplace la construction de daysGrouped:
-const daysGrouped = useMemo(()=>{
-  const by = new Map<string, Garde[]>()
-  for(const g of filteredGardes){
-    const key = g.date
-    if(!by.has(key)) by.set(key, [])
-    by.get(key)!.push(g)
-  }
-  return Array.from(by.entries()).sort((a,b)=> a[0].localeCompare(b[0]))
-}, [filteredGardes])
+  const daysGrouped = useMemo(()=>{
+    const by = new Map<string, Garde[]>()
+    for(const g of filteredGardes){
+      const key = g.date
+      if(!by.has(key)) by.set(key, [])
+      by.get(key)!.push(g)
+    }
+    return Array.from(by.entries()).sort((a,b)=> a[0].localeCompare(b[0]))
+  }, [filteredGardes])
 
   // panneau “ajouter”
   const [panel, setPanel] = useState<{garde:Garde; piquet:Piquet} | null>(null)
@@ -58,9 +56,14 @@ const daysGrouped = useMemo(()=>{
     })()
   },[])
 
+  type Garde = {
+  id:number; date:string; slot:'JOUR'|'NUIT'; is_weekend:boolean; is_holiday:boolean; equipe_id?: number | null;
+  }
+
   async function loadMonth(){
     if(!equipeId) return
-    const gs:Garde[] = await listGardes({year, month, equipe_id: Number(equipeId)})
+    // 🔧 API attend (year, month, equipe_id?) pas un objet
+    const gs:Garde[] = await listGardes({ year, month })
     setGardes(gs)
     // charge affectations pour chaque garde
     const map: Record<number, Affectation[]> = {}
@@ -74,7 +77,8 @@ const daysGrouped = useMemo(()=>{
 
   async function onGenerate(){
     if(!equipeId) return alert('Choisir une équipe')
-    await generateMonth({year, month, equipe_id:Number(equipeId)})
+    // 🔧 la génération ne dépend pas de l’équipe côté back
+    await generateMonth(year, month)
     await loadMonth()
   }
 
@@ -89,8 +93,6 @@ const daysGrouped = useMemo(()=>{
     const list = affByGarde[gardeId] || []
     return list.find(a=>a.piquet_id===piquetId)
   }
-
-
 
   async function openPanel(g:Garde, p:Piquet){
     setPanel({garde:g, piquet:p})
@@ -109,7 +111,6 @@ const daysGrouped = useMemo(()=>{
     if(!panel) return
     try{
       await createAffectation({ garde_id: panel.garde.id, piquet_id: panel.piquet.id, personnel_id })
-      // refresh court
       const updated = await listAffectations(panel.garde.id)
       setAffByGarde(prev => ({...prev, [panel.garde.id]: updated}))
       setPanel(null)
@@ -133,6 +134,10 @@ const daysGrouped = useMemo(()=>{
       .slice(0, 20)
   }, [search, allPersonnels])
 
+  // helpers d’affichage: compat code/libelle vs nom/description
+  const piquetCode = (p:Piquet) => p.code ?? p.nom
+  const piquetLib  = (p:Piquet) => p.libelle ?? p.description ?? ''
+
   return (
     <div className="pl-container">
       <h2 className="pl-title">🗓️ Planification des gardes</h2>
@@ -142,7 +147,9 @@ const daysGrouped = useMemo(()=>{
         <select value={equipeId} onChange={e=>setEquipeId(e.target.value ? Number(e.target.value) : '')}>
           <option value="">Équipe…</option>
           {equipes.map(eq=>(
-            <option key={eq.id} value={eq.id}>{eq.code} — {eq.libelle}</option>
+            <option key={eq.id} value={eq.id}>
+              {(eq.code ?? eq.nom)} {eq.libelle ? `— ${eq.libelle}` : ''}
+            </option>
           ))}
         </select>
 
@@ -168,12 +175,10 @@ const daysGrouped = useMemo(()=>{
         )}
 
         {daysGrouped.map(([iso, gs]) => {
-          // Sépare les gardes jour/nuit
           const gJour = gs.find(g => g.slot === 'JOUR') || null
           const gNuit = gs.find(g => g.slot === 'NUIT') || null
           const badge = gs[0]?.is_holiday ? 'JF' : (gs[0]?.is_weekend ? 'WE' : null)
 
-          // Petite fonction pour rendre une carte "jour" OU "nuit"
           const renderCard = (g: Garde | null) => {
             if (!g) return null
             return (
@@ -188,7 +193,6 @@ const daysGrouped = useMemo(()=>{
                     <b>{g.slot}</b>
                   </div>
 
-                  {/* table piquets / affectés */}
                   <div className="pl-rows">
                     {piquets.map(p => {
                       const aff = affFor(g.id, p.id)
@@ -197,10 +201,10 @@ const daysGrouped = useMemo(()=>{
                         : ''
                       return (
                         <div key={p.id} className="pl-row">
-                          <div className="pl-piquet">{p.code}</div>
+                          <div className="pl-piquet">{piquetCode(p)}</div>
                           <div className="pl-assignee">
                             {aff ? (
-                              <span className="pl-pill" title={p.libelle}>{personaTxt}</span>
+                              <span className="pl-pill" title={piquetLib(p)}>{personaTxt}</span>
                             ) : (
                               <span className="pl-empty-small">—</span>
                             )}
@@ -221,12 +225,10 @@ const daysGrouped = useMemo(()=>{
             )
           }
 
-          // Si la date a 2 gardes, on affiche 2 cartes (côte à côte grâce à .pl-grid, déjà 4 colonnes)
           return (
             <React.Fragment key={iso}>
               {renderCard(gJour)}
               {renderCard(gNuit)}
-              {/* Si une seule garde, on n'affiche qu'une carte */}
             </React.Fragment>
           )
         })}
@@ -238,8 +240,10 @@ const daysGrouped = useMemo(()=>{
           <div className="pl-panel-card">
             <div className="pl-panel-head">
               <div>
-                <div className="pl-panel-title">Ajouter — {panel.piquet.code} · {formatDate(panel.garde.date)} · {panel.garde.slot}</div>
-                <div className="pl-panel-sub">{panel.piquet.libelle}</div>
+                <div className="pl-panel-title">
+                  Ajouter — {piquetCode(panel.piquet)} · {formatDate(panel.garde.date)} · {panel.garde.slot}
+                </div>
+                <div className="pl-panel-sub">{piquetLib(panel.piquet)}</div>
               </div>
               <button className="pl-x" onClick={()=>setPanel(null)}>✖</button>
             </div>

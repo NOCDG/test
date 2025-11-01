@@ -119,11 +119,13 @@ class ReorderPiquetsPayload(BaseModel):
 
 @router.put("/reorder", response_model=list[PiquetRead])
 def reorder_piquets(payload: ReorderPiquetsPayload, db: Session = Depends(get_session)):
-    # Met à jour position = index dans la liste
-    for idx, pid in enumerate(payload.piquet_ids):
+    # Met à jour position = index dans la liste (si tu veux commencer à 1, fais enumerate(..., start=1))
+    for idx, pid in enumerate(payload.piquet_ids, start=0):
         p = db.get(Piquet, pid)
         if p:
             p.position = idx
     db.commit()
-    rows = db.scalars(_query_piquet_with_exigences(db)).all()
+
+    # ⚠️ joinedload sur une collection => utiliser execute(...).unique().scalars().all()
+    rows = db.execute(_query_piquet_with_exigences(db)).unique().scalars().all()
     return [_to_read_schema(p) for p in rows]

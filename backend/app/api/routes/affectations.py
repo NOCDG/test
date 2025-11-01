@@ -1,16 +1,27 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import select
 from app.api.deps import get_session
 from app.db.models import Affectation, Garde, Piquet, Personnel
 from app.schemas.affectation import AffectationCreate, AffectationRead
 from app.services.planning import has_all_required_competences, would_make_three_in_a_row
 
+from datetime import date as date_type
+from typing import List
+from pydantic import BaseModel
+from app.core.security import get_current_user  # <- si déjà dispo
+
 router = APIRouter(prefix="/affectations", tags=["affectations"])
 
 @router.get("", response_model=list[AffectationRead])
-def list_affectations(garde_id: int = Query(...), db: Session = Depends(get_session)):
-    return db.scalars(select(Affectation).where(Affectation.garde_id == garde_id)).all()
+def list_affectations(
+    garde_id: int | None = Query(None),
+    db: Session = Depends(get_session)
+):
+    q = select(Affectation)
+    if garde_id is not None:
+        q = q.where(Affectation.garde_id == garde_id)
+    return db.scalars(q.order_by(Affectation.garde_id)).all()
 
 @router.post("", response_model=AffectationRead)
 def create_affectation(payload: AffectationCreate, db: Session = Depends(get_session)):
@@ -32,6 +43,83 @@ def create_affectation(payload: AffectationCreate, db: Session = Depends(get_ses
     aff = Affectation(**payload.model_dump())
     db.add(aff); db.commit(); db.refresh(aff)
     return aff
+
+# --- Schémas de réponse ---
+class PiquetMini(BaseModel):
+    id: int
+    code: str
+    libelle: str | None = None
+    class Config:
+        from_attributes = True
+
+class EquipeMini(BaseModel):
+    id: int
+    code: str
+    libelle: str | None = None
+    class Config:
+        from_attributes = True
+
+class MyUpcomingAff(BaseModel):
+    affectation_id: int
+    garde_id: int
+    date: date_type
+    slot: str  # 'JOUR' | 'NUIT'
+    is_weekend: bool
+    is_holiday: bool
+    piquet: PiquetMini
+    equipe: EquipeMini | None
+
+# GET /affectations/mine_upcoming
+@router.get("/mine_upcoming", response_model=List[MyUpcomingAff])
+def mine_upcoming_affectations(
+    limit: int = Query(10, ge=1, le=100),
+    start: date_type | None = Query(None),
+    db: Session = Depends(get_session),
+    user = Depends(get_current_user),
+):
+    if start is None:
+        start = date_type.today()
+
+    rows = (
+        db.execute(
+            select(Affectation)
+            .options(
+                joinedload(Affectation.garde).joinedload(Garde.equipe),  # 🔹 charge l’équipe
+                joinedload(Affectation.piquet),
+            )
+            .join(Garde, Garde.id == Affectation.garde_id)
+            .where(
+                Affectation.personnel_id == user.id,
+                Garde.date >= start,
+            )
+            .order_by(Garde.date.asc(), Garde.slot.asc())
+            .limit(limit)
+        )
+        .unique()
+        .scalars()
+        .all()
+    )
+
+    out: list[MyUpcomingAff] = []
+    for a in rows:
+        g = a.garde
+        p = a.piquet
+        if not g or not p:
+            continue
+        equipe_mini = None
+        if getattr(g, "equipe", None):
+            equipe_mini = EquipeMini.model_validate(g.equipe, from_attributes=True)
+        out.append(MyUpcomingAff(
+            affectation_id=a.id,
+            garde_id=g.id,
+            date=g.date,
+            slot=g.slot.name if hasattr(g.slot, "name") else str(g.slot),
+            is_weekend=bool(g.is_weekend),
+            is_holiday=bool(g.is_holiday),
+            piquet=PiquetMini.model_validate(p, from_attributes=True),
+            equipe=equipe_mini,  # 🔹 renvoyé si présent
+        ))
+    return out
 
 @router.delete("/{affectation_id}")
 def delete_affectation(affectation_id: int, db: Session = Depends(get_session)):
@@ -80,3 +168,4 @@ def suggest_personnels(garde_id: int, piquet_id: int, db: Session = Depends(get_
         })
     rows.sort(key=lambda r: r["priorite"])
     return rows
+

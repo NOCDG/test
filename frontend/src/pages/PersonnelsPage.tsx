@@ -8,13 +8,19 @@ import {
   listCompetencesOfPersonnel,
   deletePersonnelCompetence,
   deletePersonnel,
+  deletePersonnelCompetenceByLink,
 } from '../api'
 import './personnels.css'
 
+// Récupère un "code" d'équipe à afficher (fallback vers nom)
 function teamCodeFor(p: any, allTeams: any[]): string | undefined {
-  return p?.equipe?.code
-    || allTeams.find((t: any) => t.id === p?.equipe_id)?.code
-    || undefined
+  return (
+    p?.equipe?.code ||
+    allTeams.find((t: any) => t.id === p?.equipe_id)?.code ||
+    p?.equipe?.nom ||
+    allTeams.find((t: any) => t.id === p?.equipe_id)?.nom ||
+    undefined
+  )
 }
 
 export default function PersonnelsPage() {
@@ -71,23 +77,23 @@ export default function PersonnelsPage() {
     const cid = Number((document.getElementById(`comp-${pid}`) as HTMLSelectElement).value)
     const d = (document.getElementById(`date-${pid}`) as HTMLInputElement).value || undefined
     if (!cid) { alert('Sélectionner une compétence'); return }
-    await addCompetenceToPersonnel(pid, { competence_id: cid, date_obtention: d })
+    // ✅ API attend (personnel_id, competence_id, date_obtention?, date_expiration?)
+    await addCompetenceToPersonnel(pid, cid, d)
     const updated = await listCompetencesOfPersonnel(pid)
     setByPerson(prev => ({ ...prev, [pid]: updated }))
   }
 
   async function onDeletePerson(pid: number){
-  if (!confirm('Supprimer ce personnel et ses liaisons de compétences ?')) return
-  await deletePersonnel(pid)
-  // update immédiate du state (optimistic)
-  setItems(prev => prev.filter(p => p.id !== pid))
-  setByPerson(prev => {
-    const c = {...prev}
-    delete c[pid]
-    return c
-  })
-}
-
+    if (!confirm('Supprimer ce personnel et ses liaisons de compétences ?')) return
+    await deletePersonnel(pid)
+    // Update immédiat du state (optimistic)
+    setItems(prev => prev.filter(p => p.id !== pid))
+    setByPerson(prev => {
+      const c = {...prev}
+      delete c[pid]
+      return c
+    })
+  }
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -96,6 +102,12 @@ export default function PersonnelsPage() {
       `${p.nom} ${p.prenom} ${p.email} ${p.grade}`.toLowerCase().includes(q),
     )
   }, [items, search])
+
+  // Helpers affichage compétences (compat libellés/nom)
+  const compCode = (pc: any) =>
+    pc?.competence?.code ?? pc?.competence?.nom ?? `#${pc?.competence_id}`
+  const compLabel = (pc: any) =>
+    pc?.competence?.libelle ?? pc?.competence?.nom ?? ''
 
   return (
     <div className="pg-container">
@@ -146,7 +158,10 @@ export default function PersonnelsPage() {
               onChange={e => setForm({ ...form, equipe_id: e.target.value })}>
               <option value="">—</option>
               {equipes.map((eq: any) => (
-                <option key={eq.id} value={eq.id}>{eq.code} — {eq.libelle}</option>
+                <option key={eq.id} value={eq.id}>
+                  {/* compat: affiche code si existant, sinon nom */}
+                  {(eq.code ?? eq.nom) as string}
+                </option>
               ))}
             </select>
           </div>
@@ -172,6 +187,7 @@ export default function PersonnelsPage() {
       <section className="pg-list">
         {filtered.map((p: any) => {
           const pcs = byPerson[p.id] || []
+          const teamCode = teamCodeFor(p, equipes)
           return (
             <div key={p.id} className="pg-person-card">
               <div className="pg-person-head">
@@ -180,14 +196,10 @@ export default function PersonnelsPage() {
                   <div>
                     <div className="pg-person-name">{p.nom} {p.prenom}</div>
                     <div className="pg-person-meta">
-                      🎖️ {p.grade}
-                      {(() => {
-                        // récup code équipe depuis p.equipe?.code OU via equipes + equipe_id
-                        const code = (p?.equipe?.code || equipes.find((t:any)=>t.id===p?.equipe_id)?.code)?.toString().toUpperCase()
-                        return code ? (
-                          <span className={`pg-team-badge team-${code.toLowerCase()}`}>🧩 {code}</span>
-                        ) : null
-                      })()}
+                      🎖️ {p.grade || '—'}
+                      {teamCode ? (
+                        <span className={`pg-team-badge team-${String(teamCode).toLowerCase()}`}>🧩 {String(teamCode).toUpperCase()}</span>
+                      ) : null}
                       {' '}• 🏷️ {p.statut}
                     </div>
                   </div>
@@ -208,16 +220,21 @@ export default function PersonnelsPage() {
                   {pcs.length === 0 ? (
                     <span className="pg-empty">Aucune compétence</span>
                   ) : pcs.map((pc: any) => (
-                    <span key={pc.id} className="pg-pill" title={pc.competence?.libelle || ''}>
-                      <span>{pc.competence?.code || `#${pc.competence_id}`}</span>
+                    <span key={pc.id ?? `${pc.personnel_id}-${pc.competence_id}`} className="pg-pill" title={compLabel(pc)}>
+                      <span>{compCode(pc)}</span>
                       {pc.date_obtention ? <span> · {pc.date_obtention}</span> : null}
                       {pc.date_expiration ? <span> → {pc.date_expiration}</span> : null}
                       <button
                         onClick={async () => {
-                          if (!confirm('Supprimer cette compétence ?')) return
-                          await deletePersonnelCompetence(pc.id)
-                          const updated = await listCompetencesOfPersonnel(p.id)
-                          setByPerson(prev => ({ ...prev, [p.id]: updated }))
+                          if (!confirm('Supprimer cette compétence ?')) return;
+                          // si la liaison a un id, on supprime par id, sinon on fallback sur (personnel, competence)
+                          if (pc.id) {
+                            await deletePersonnelCompetenceByLink(pc.id);
+                          } else {
+                            await deletePersonnelCompetence(p.id, pc.competence_id);
+                          }
+                          const updated = await listCompetencesOfPersonnel(p.id);
+                          setByPerson(prev => ({ ...prev, [p.id]: updated }));
                         }}
                         className="pg-icon-btn"
                         title="Retirer"
@@ -234,7 +251,11 @@ export default function PersonnelsPage() {
                   <select id={`comp-${p.id}`} className="pg-input">
                     <option value="">Sélectionner…</option>
                     {competences.map((c: any) => (
-                      <option key={c.id} value={c.id}>{c.code} — {c.libelle}</option>
+                      <option key={c.id} value={c.id}>
+                        {/* compat: code/libelle vs nom */}
+                        {(c.code ?? c.nom) as string}
+                        {c.libelle || c.description ? ` — ${c.libelle ?? c.description}` : ''}
+                      </option>
                     ))}
                   </select>
                   <input id={`date-${p.id}`} type="date" className="pg-input" />
@@ -248,4 +269,3 @@ export default function PersonnelsPage() {
     </div>
   )
 }
-

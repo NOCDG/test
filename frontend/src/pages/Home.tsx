@@ -1,172 +1,250 @@
-// src/pages/HomePage.tsx
-import React, { useEffect, useMemo, useState } from 'react'
-import { listEquipes, listPiquets, listGardes, listAffectations } from '../api'
-import Nav from '../components/Nav'                 // 👈 use ton menu commun
-import './home.css'
-import '../pages/personnels.css'
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  getCachedMe, getMe,
+  listAffectations, // on récupère MES affectations
+  listGardes,      // on charge les gardes du mois courant + suivant (sans filtre équipe)
+  listEquipes,     // pour afficher l'équipe de chaque garde
+  getPiquets,      // pour afficher le code du piquet
+  type Equipe as EqType,
+} from "../api";
 
-type Equipe = { id:number; code:string; libelle:string; couleur?:string }
-type Piquet = { id:number; code:string; libelle:string; position?:number }
-type Garde = { id:number; date:string; slot:'JOUR'|'NUIT'; is_weekend:boolean; is_holiday:boolean; equipe_id:number|null }
-type Affectation = { id:number; garde_id:number; piquet_id:number; personnel_id:number; created_at:string }
-type CurrentUser = { id:number; equipe_id?:number|null; nom?:string; prenom?:string }
+type Garde = {
+  id: number;
+  date: string;
+  slot: "JOUR" | "NUIT";
+  is_weekend: boolean;
+  is_holiday: boolean;
+  equipe_id?: number | null;
+};
 
-const SLOT_ORDER = (s:'JOUR'|'NUIT') => (s === 'JOUR' ? 0 : 1)
+type Piquet = { id: number; code?: string; libelle?: string };
+type Affectation = { id: number; garde_id: number; piquet_id: number; personnel_id: number };
+type EquipeMini = { id: number; code?: string; libelle?: string; couleur?: string | null } & Partial<EqType>;
 
-function getCurrentUser(): CurrentUser | null {
-  try { const raw = localStorage.getItem('FG_USER'); return raw ? JSON.parse(raw) : null } catch { return null }
-}
+export default function Home() {
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
-export default function HomePage(){
-  const [equipes, setEquipes] = useState<Equipe[]>([])
-  const [piquets, setPiquets] = useState<Piquet[]>([])
-  const [gardes, setGardes]   = useState<Garde[]>([])
-  const [limit, setLimit]     = useState(12)
-  const [me, setMe]           = useState<CurrentUser | null>(null)
+  const [affectations, setAffectations] = useState<Affectation[]>([]);
+  const [gardes, setGardes] = useState<Garde[]>([]);
+  const [equipesMap, setEquipesMap] = useState<Record<number, EquipeMini>>({});
+  const [piquetsMap, setPiquetsMap] = useState<Record<number, Piquet>>({});
 
-  // garde_id -> piquet_id (uniquement MON piquet)
-  const [myPiquetByGarde, setMyPiquetByGarde] = useState<Record<number, number | null>>({})
+  useEffect(() => {
+    (async () => {
+      setLoading(true);
+      setError("");
+      try {
+        // 1) Qui suis-je ?
+        const me = getCachedMe() || (await getMe());
 
-  useEffect(()=>{ setMe(getCurrentUser()) },[])
+        // 2) Mes affectations (toutes)
+        let myAffects: Affectation[] = [];
+        try {
+          const all = await listAffectations(); // ton API accepte sans params (sinon adapter en ?personnel_id=me.id)
+          myAffects = (all || []).filter((a: Affectation) => a.personnel_id === me.id);
+        } catch (e: any) {
+          throw new Error(e?.message || "Impossible de récupérer vos affectations.");
+        }
+        setAffectations(myAffects);
 
-  useEffect(()=>{
-    (async ()=>{
-      const [eqs, pqs] = await Promise.all([listEquipes(), listPiquets()])
-      setEquipes(eqs); setPiquets(pqs)
+        // 3) Les piquets (pour lire le code)
+        const ps = await getPiquets();
+        const pmap: Record<number, Piquet> = {};
+        for (const p of ps) pmap[p.id] = p;
+        setPiquetsMap(pmap);
 
-      const now = new Date()
-      const y  = now.getFullYear()
-      const m  = now.getMonth()+1
-      const next = new Date(y, m, 1)
-      const y2 = next.getFullYear()
-      const m2 = next.getMonth()+1
+        // 4) Les équipes (pour badge équipe sur la carte)
+        const eqs = await listEquipes();
+        const emap: Record<number, EquipeMini> = {};
+        for (const e of eqs) emap[(e as any).id] = e as any;
+        setEquipesMap(emap);
 
-      const eid = (me?.equipe_id ?? undefined)
-      const [g1, g2] = await Promise.all([
-        listGardes({year:y, month:m,  equipe_id: eid}),
-        listGardes({year:y2, month:m2, equipe_id: eid}),
-      ])
-      setGardes([...g1, ...g2])
-    })()
-  },[me])
+        // 5) Gardes du mois courant + suivant (sans filtre équipe) puis on garde celles où j’ai une affectation
+        const now = new Date();
+        const y1 = now.getFullYear();
+        const m1 = now.getMonth() + 1;
+        const next = new Date(y1, m1, 1);
+        const y2 = next.getFullYear();
+        const m2 = next.getMonth() + 1;
 
-  const equipeById = useMemo(()=>{
-    const map = new Map<number, Equipe>()
-    for(const e of equipes) map.set(e.id, e)
-    return map
-  },[equipes])
+        const [g1, g2] = await Promise.all([
+          listGardes({ year: y1, month: m1 }), // pas d’equipe_id
+          listGardes({ year: y2, month: m2 }),
+        ]);
 
-  const piquetById = useMemo(()=>{
-    const m = new Map<number, Piquet>()
-    for (const p of piquets) m.set(p.id, p)
-    return m
-  }, [piquets])
+        const gardeIdsMine = new Set(myAffects.map((a) => a.garde_id));
+        const todayISO = new Date().toISOString().slice(0, 10);
 
-  const piquetsOrdered = useMemo(()=>{
-    return [...piquets].sort((a,b)=>{
-      const pa = (a as any).position ?? Number.MAX_SAFE_INTEGER
-      const pb = (b as any).position ?? Number.MAX_SAFE_INTEGER
-      if (pa !== pb) return pa - pb
-      return a.code.localeCompare(b.code)
-    })
-  },[piquets])
+        const merged = [...(g1 || []), ...(g2 || [])]
+          .filter((g: Garde) => gardeIdsMine.has(g.id) && g.date >= todayISO)
+          .sort((a: Garde, b: Garde) =>
+            a.date === b.date ? (a.slot > b.slot ? 1 : -1) : a.date.localeCompare(b.date),
+          )
+          .slice(0, 20);
 
-  function fmtDate(iso:string){
-    const d = new Date(iso + 'T00:00:00')
-    return d.toLocaleDateString(undefined, { weekday:'short', day:'2-digit', month:'short' })
+        setGardes(merged);
+      } catch (e: any) {
+        setError(e?.message || "Impossible de charger vos prochaines gardes.");
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, []);
+
+  function formatDate(iso: string) {
+    const d = new Date(iso + "T00:00:00");
+    return d.toLocaleDateString(undefined, {
+      weekday: "long",
+      day: "2-digit",
+      month: "long",
+    });
   }
 
-  const myTeamGardes = useMemo(()=>{
-    if (!me?.equipe_id) return gardes
-    return gardes.filter(g => g.equipe_id === me.equipe_id)
-  }, [gardes, me])
+  // retrouver le piquet lié à une garde où je suis affecté
+  function piquetForGarde(garde_id: number): Piquet | null {
+    const aff = affectations.find((a) => a.garde_id === garde_id);
+    return aff ? piquetsMap[aff.piquet_id] || null : null;
+  }
 
-  const upcoming = useMemo(()=>{
-    const today = new Date()
-    today.setHours(0,0,0,0)
-    return [...myTeamGardes]
-      .filter(g => new Date(g.date + 'T00:00:00') >= today)
-      .sort((a,b) => a.date.localeCompare(b.date) || (SLOT_ORDER(a.slot) - SLOT_ORDER(b.slot)))
-      .slice(0, limit)
-  }, [myTeamGardes, limit])
-
-  // charge MES affectations pour les gardes visibles
-  useEffect(()=>{
-    (async ()=>{
-      if (!me?.id || upcoming.length === 0) { setMyPiquetByGarde({}); return }
-      const map: Record<number, number | null> = {}
-      await Promise.all(upcoming.map(async g=>{
-        try{
-          const affs: Affectation[] = await listAffectations(g.id)
-          const mine = affs.find(a => a.personnel_id === me.id) || null
-          map[g.id] = mine ? mine.piquet_id : null
-        } catch { map[g.id] = null }
-      }))
-      setMyPiquetByGarde(map)
-    })()
-  }, [upcoming, me])
+  // retrouver l’équipe d’une garde
+  function equipeForGarde(g: Garde): EquipeMini | null {
+    if (!g.equipe_id && g.equipe_id !== 0) return null;
+    return equipesMap[g.equipe_id as number] || null;
+    }
 
   return (
-    <div className="pg-container">
-      <Nav /> {/* 👈 menu identique aux autres pages */}
+    <div className="app">
+      <h2 style={{ marginBottom: 16 }}>🗓️ Mes prochaines gardes</h2>
 
-      <h2 className="pg-title">
-        📅 Mes prochaines gardes {me?.equipe_id ? `(Équipe ${equipeById.get(me.equipe_id || 0)?.code || '—'})` : ''}
-      </h2>
-      {!me?.equipe_id && (
-        <p className="pg-subtitle">Aucune équipe associée — affichage non filtré par équipe.</p>
+      {loading ? (
+        <div style={{ display: "grid", gap: 12 }}>
+          {Array.from({ length: 5 }).map((_, i) => (
+            <div key={i} style={{
+              height: 86, borderRadius: 14, background: "rgba(255,255,255,0.05)",
+              animation: "pulse 1.6s ease-in-out infinite"
+            }}/>
+          ))}
+        </div>
+      ) : error ? (
+        <div className="home-alert">{error}</div>
+      ) : gardes.length === 0 ? (
+        <div className="home-empty" style={{ color: "var(--muted)" }}>
+          Aucune affectation à venir.
+        </div>
+      ) : (
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))",
+            gap: 16,
+          }}
+        >
+          {gardes.map((g) => {
+            const piquet = piquetForGarde(g.id);
+            const eq = equipeForGarde(g);
+            const isNight = g.slot === "NUIT";
+            return (
+              <div
+                key={g.id}
+                style={{
+                  position: "relative",
+                  background: "var(--card)",
+                  borderRadius: 14,
+                  padding: 16,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 10,
+                  boxShadow: "0 3px 10px rgba(0,0,0,0.25)",
+                  border: "1px solid #2e3a66",
+                }}
+              >
+                {/* Ligne date + badges (WE/JF) – rien n’est sous le badge équipe */}
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                  <div style={{ fontWeight: 700, textTransform: "capitalize" }}>
+                    {formatDate(g.date)} {g.is_holiday ? (              
+                    
+                      <span className="chip" style={{ background: "var(--warn)", color: "#000" }}>JF</span>
+                    ) : g.is_weekend ? (
+                      <span className="chip" style={{ background: "#5da9ff", color: "#001" }}>WE</span>
+                    ) : null}
+                  
+                  </div>
+                </div>
+
+                {/* Badge équipe en haut-droite */}
+                {eq?.code && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      top: 10,
+                      right: 10,
+                      background: "var(--accent)",
+                      color: "#000",
+                      padding: "3px 10px",
+                      borderRadius: 999,
+                      fontSize: 12,
+                      fontWeight: 800,
+                      textTransform: "uppercase",
+                      zIndex: 2,
+                    }}
+                    title={eq.libelle || ""}
+                  >
+                    EQ {String(eq.code).toUpperCase()}
+                  </div>
+                )}
+
+                {/* Slot + Piquet */}
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <span
+                    style={{
+                      background: isNight ? "#4060d8" : "#1ec28b",
+                      color: "#fff",
+                      borderRadius: 999,
+                      padding: "4px 10px",
+                      fontWeight: 700,
+                      fontSize: 12,
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 6,
+                    }}
+                  >
+                    {isNight ? "🌙 Nuit" : "☀️ Jour"}
+                  </span>
+
+                  <span
+                    style={{
+                      background: "#1b2544",
+                      border: "1px solid #2e3a66",
+                      borderRadius: 999,
+                      padding: "5px 12px",
+                      fontSize: 13,
+                      fontWeight: 600,
+                    }}
+                    title={piquet?.libelle || ""}
+                  >
+                    {piquet ? `👷 ${piquet.code || piquet.libelle || `Piquet #${piquet.id}`}` : "—"}
+                  </span>
+                </div>
+
+                
+              </div>
+            );
+          })}
+        </div>
       )}
 
-      <div className="home-toolbar">
-        <label className="pg-label">Nombre à afficher</label>
-        <select className="pg-input" value={limit} onChange={e=>setLimit(Number(e.target.value))}>
-          {[8,12,16,24,32].map(n=> <option key={n} value={n}>{n}</option>)}
-        </select>
-      </div>
-
-      <section className="home-grid">
-        {upcoming.length === 0 && (
-          <div className="pl-empty">Aucune garde future trouvée pour votre équipe.</div>
-        )}
-
-        {upcoming.map(g=>{
-          const team = g.equipe_id ? equipeById.get(g.equipe_id) : null
-          const myPiquetId = myPiquetByGarde[g.id] ?? null
-          const myPiquet = myPiquetId ? piquetById.get(myPiquetId) : null
-
-          return (
-            <div key={g.id} className="home-card">
-              <div className="home-card-head">
-                <div className="home-date">
-                  <span className="home-date-txt">{fmtDate(g.date)}</span>
-                  <span className={`home-slot ${g.slot === 'JOUR' ? 'day' : 'night'}`}>{g.slot}</span>
-                  {(g.is_holiday || g.is_weekend) && (
-                    <span className="pl-chip">{g.is_holiday ? 'JF' : 'WE'}</span>
-                  )}
-                </div>
-                <div className="home-team">
-                  {team ? (
-                    <span className="home-team-badge" style={{background: team.couleur || '#1f2937'}}>
-                      {team.code}
-                    </span>
-                  ) : <span className="home-team-badge team-x">—</span>}
-                </div>
-              </div>
-
-              <div className="home-card-body">
-                <div className="pg-subtitle">🧷 Mon piquet</div>
-                <div className="home-piquets">
-                  {myPiquet ? (
-                    <span className="home-pill" title={myPiquet.libelle}>{myPiquet.code}</span>
-                  ) : (
-                    <span className="pl-empty">— non affecté —</span>
-                  )}
-                </div>
-              </div>
-            </div>
-          )
-        })}
-      </section>
+      {/* mini pulse keyframes */}
+      <style>
+        {`@keyframes pulse {
+            0% { opacity: .5 }
+            50% { opacity: .9 }
+            100% { opacity: .5 }
+        }
+        .chip{border-radius:999px;padding:4px 10px;font-weight:700;font-size:12px}
+        .home-alert{background:#5b1a1a;border:1px solid #8b2b2b;color:#ffdede;padding:12px;border-radius:12px}
+        `}
+      </style>
     </div>
-  )
+  );
 }

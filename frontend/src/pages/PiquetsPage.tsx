@@ -3,17 +3,21 @@ import {
   createPiquet,
   listCompetences,
   listPiquets,
-  // optionnels si dispos côté API ; sinon on a un fallback fetch
   deletePiquet as apiDeletePiquet,
-  addCompetenceToPiquet as apiAddCompToPiquet,
-  deletePiquetCompetence as apiDeletePiquetComp,
-  reorderPiquets,
+  addCompetenceToPiquet as apiAddCompToPiquet,   // (piquet_id, competence_id) -> PiquetRead
+  removeCompetenceFromPiquet as apiDeletePiquetComp, // (piquet_id, competence_id) -> PiquetRead
+  reorderPiquets, // (ids:number[]) -> PiquetRead[]
 } from '../api'
-import './personnels.css' // on réutilise le style que PersonnelsPage
+import './personnels.css' // on réutilise le style
+
+type Competence = { id:number; code?:string; libelle?:string; nom?:string; description?:string }
+type PiquetRead = { id:number; code:string; libelle:string; exigences: {id:number; code?:string; libelle?:string}[] }
 
 export default function PiquetsPage(){
-  const [items,setItems]=useState<any[]>([])
-  const [competences,setCompetences]=useState<any[]>([])
+  const [items,setItems]=useState<PiquetRead[]>([])
+  const [competences,setCompetences]=useState<Competence[]>([])
+
+  // form
   const [code,setCode]=useState('')
   const [libelle,setLibelle]=useState('')
   const [exigs,setExigs]=useState<number[]>([])
@@ -24,7 +28,8 @@ export default function PiquetsPage(){
 
   async function load(){
     const [ps, cs] = await Promise.all([listPiquets(), listCompetences()])
-    setItems(ps); setCompetences(cs)
+    setItems(ps)
+    setCompetences(cs)
   }
   useEffect(()=>{ load() },[])
 
@@ -33,86 +38,40 @@ export default function PiquetsPage(){
   async function onSubmit(e:React.FormEvent){
     e.preventDefault()
     if(!code.trim()||!libelle.trim()){ alert('Compléter les champs Code et Libellé'); return }
-    await createPiquet({ code:code.trim().toUpperCase(), libelle:libelle.trim(), exigences:exigs })
+    // API: createPiquet({ code, libelle, exigences })
+    const created = await createPiquet({ code: code.trim().toUpperCase(), libelle: libelle.trim(), exigences: exigs })
+    setItems(prev => [...prev, created])
     setCode(''); setLibelle(''); setExigs([])
-    await load()
   }
 
   async function onDelete(pid:number){
-    if(!(window as any).confirm?.('Supprimer ce piquet ?')) return
+    if(!confirm('Supprimer ce piquet ?')) return
     try {
-      if (typeof apiDeletePiquet === 'function') {
-        await apiDeletePiquet(pid)
-      } else {
-        // Fallback: tentative via fetch générique
-        await fetch(`/api/piquets/${pid}`, { method:'DELETE' })
-      }
+      await apiDeletePiquet(pid)
       setItems(prev => prev.filter(p=>p.id!==pid))
-    } catch(err){
-      alert('Suppression impossible: '+(err as any)?.message)
+    } catch(err:any){
+      alert('Suppression impossible: '+(err?.message || ''))
     }
   }
 
-  // ----- Helpers d'affichage & ids -----
-  function exigencesFor(p:any): {id:number, code:string, libelle?:string}[]{
-    if (Array.isArray(p.exigences) && p.exigences.length>0){
-      if (typeof p.exigences[0] === 'number'){
-        return p.exigences.map((id:number)=>{
-          const c = competences.find((x:any)=>x.id===id)
-          return { id, code: c?.code ?? `#${id}`, libelle: c?.libelle }
-        })
-      } else {
-        return p.exigences.map((c:any)=> ({ id:c.id, code:c.code ?? `#${c.id}`, libelle:c.libelle }))
-      }
-    }
-    if (Array.isArray(p.competences_requises)){
-      return p.competences_requises.map((c:any)=> ({ id:c.id, code:c.code ?? `#${c.id}`, libelle:c.libelle }))
-    }
-    return []
-  }
-  function exigIdsFor(p:any): number[]{
-    const reqs = exigencesFor(p)
-    return reqs.map(r=>r.id)
-  }
-
-  // ----- Ajout / retrait d'une compétence requise -----
+  // ----- Ajout / retrait d'une compétence requise (API renvoie PiquetRead à jour) -----
   async function addExigence(pid:number, cid:number){
     if(!cid) { alert('Choisir une compétence'); return }
     try {
-      if (typeof apiAddCompToPiquet === 'function') {
-        await apiAddCompToPiquet(pid, { competence_id: cid })
-      } else {
-        // Fallback: POST générique (adapter si besoin côté backend)
-        await fetch(`/api/piquets/${pid}/exigences`, {
-          method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ competence_id: cid })
-        })
-      }
-      // refresh local optimiste
-      setItems(prev => prev.map(p=> p.id===pid ? {
-        ...p,
-        exigences: Array.from(new Set([...(p.exigences||exigIdsFor(p)), cid]))
-      } : p))
-    } catch(err){
-      alert('Ajout impossible: '+(err as any)?.message)
+      const updated: PiquetRead = await apiAddCompToPiquet(pid, cid)
+      setItems(prev => prev.map(p => p.id===pid ? updated : p))
+    } catch(err:any){
+      alert('Ajout impossible: '+(err?.message || ''))
     }
   }
 
   async function removeExigence(pid:number, cid:number){
-    if(!(window as any).confirm?.('Retirer cette compétence requise ?')) return
+    if(!confirm('Retirer cette compétence requise ?')) return
     try {
-      if (typeof apiDeletePiquetComp === 'function') {
-        await apiDeletePiquetComp(pid, cid) // signature supposée (pid, competence_id)
-      } else {
-        // Fallback: DELETE générique
-        await fetch(`/api/piquets/${pid}/exigences/${cid}`, { method:'DELETE' })
-      }
-      // update optimiste
-      setItems(prev => prev.map(p=> p.id===pid ? {
-        ...p,
-        exigences: (p.exigences||exigIdsFor(p)).filter((x:number)=> x!==cid)
-      } : p))
-    } catch(err){
-      alert('Suppression impossible: '+(err as any)?.message)
+      const updated: PiquetRead = await apiDeletePiquetComp(pid, cid)
+      setItems(prev => prev.map(p => p.id===pid ? updated : p))
+    } catch(err:any){
+      alert('Suppression impossible: '+(err?.message || ''))
     }
   }
 
@@ -141,8 +100,12 @@ export default function PiquetsPage(){
   const filtered = useMemo(()=>{
     const q = search.trim().toLowerCase()
     if(!q) return items
-    return items.filter((p:any)=> `${p.code} ${p.libelle}`.toLowerCase().includes(q))
+    return items.filter((p)=> `${p.code} ${p.libelle}`.toLowerCase().includes(q))
   },[items,search])
+
+  // helpers d’affichage
+  const compCode = (c: any) => c.code ?? c.nom ?? `#${c.id}`
+  const compLib  = (c: any) => c.libelle ?? c.description ?? ''
 
   return (
     <div className="pg-container">
@@ -163,12 +126,12 @@ export default function PiquetsPage(){
           </div>
 
           <div className="pg-field" style={{gridColumn:'1 / -1'}}>
-            <label className="pg-label">🧠 Compétences requises</label>
+            <label className="pg-label">🧠 Compétences requises (à la création)</label>
             <div className="pg-pills">
-              {competences.map((c:any)=> (
-                <label key={c.id} className="pg-pill" style={{cursor:'pointer'}} title={c.libelle}>
+              {competences.map((c)=> (
+                <label key={c.id} className="pg-pill" style={{cursor:'pointer'}} title={compLib(c)}>
                   <input type='checkbox' checked={exigs.includes(c.id)} onChange={()=>toggle(c.id)} />
-                  <span style={{marginLeft:6}}>{c.code}</span>
+                  <span style={{marginLeft:6}}>{compCode(c)}</span>
                 </label>
               ))}
             </div>
@@ -188,10 +151,10 @@ export default function PiquetsPage(){
 
       {/* LISTE */}
       <section className="pg-list" onDragOver={onDragOverPiquet}>
-        {filtered.map((p:any)=>{
-          const reqs = exigencesFor(p)
-          const reqIds = new Set(reqs.map(r=>r.id))
-          const options = competences.filter((c:any)=> !reqIds.has(c.id))
+        {filtered.map((p)=>{
+          // options = compétences non encore requises
+          const reqIds = new Set((p.exigences||[]).map((r)=>r.id))
+          const options = competences.filter((c)=> !reqIds.has(c.id))
 
           return (
             <div
@@ -220,11 +183,11 @@ export default function PiquetsPage(){
               <div className="pg-block">
                 <div className="pg-subtitle">📋 Compétences requises</div>
                 <div className="pg-pills">
-                  {reqs.length === 0 ? (
+                  {(p.exigences?.length ?? 0) === 0 ? (
                     <span className="pg-empty">Aucune exigence</span>
-                  ) : reqs.map((c:any)=> (
-                    <span key={c.id} className="pg-pill" title={c.libelle || ''}>
-                      {c.code}
+                  ) : p.exigences.map((c)=> (
+                    <span key={c.id} className="pg-pill" title={compLib(c)}>
+                      {compCode(c)}
                       <button
                         className="pg-icon-btn"
                         title="Retirer"
@@ -241,8 +204,10 @@ export default function PiquetsPage(){
                 <div className="pg-inline">
                   <select id={`exig-${p.id}`} className="pg-input" defaultValue="">
                     <option value="">Sélectionner…</option>
-                    {options.map((c:any)=> (
-                      <option key={c.id} value={c.id}>{c.code} — {c.libelle}</option>
+                    {options.map((c)=> (
+                      <option key={c.id} value={c.id}>
+                        {compCode(c)}{compLib(c) ? ` — ${compLib(c)}` : ''}
+                      </option>
                     ))}
                   </select>
                   <button

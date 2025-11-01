@@ -15,6 +15,7 @@ import EquipeCalendarPage from './pages/EquipeCalendarPage'
 import Login from './pages/Login'
 import ProtectedRoute from './auth/ProtectedRoute'
 import { AuthProvider } from './auth/AuthContext'
+import Home from './pages/Home'            // ⬅️ nouvelle page d’accueil
 
 function CalendarView() {
   const now = new Date()
@@ -64,8 +65,23 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+
+      {/* Accueil = Mes prochaines gardes */}
       <Route
         path="/"
+        element={
+          <ProtectedRoute>
+            <div className="app">
+              <Nav />
+              <Home />
+            </div>
+          </ProtectedRoute>
+        }
+      />
+
+      {/* Ancienne vue calendrier globale (si tu veux la garder) */}
+      <Route
+        path="/calendrier"
         element={
           <ProtectedRoute>
             <div className="app">
@@ -75,6 +91,7 @@ function AppRoutes() {
           </ProtectedRoute>
         }
       />
+
       <Route
         path="/personnels"
         element={
@@ -141,12 +158,13 @@ function AppRoutes() {
           </ProtectedRoute>
         }
       />
+
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   )
 }
 
-function App() {
+export default function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
@@ -155,5 +173,3 @@ function App() {
     </BrowserRouter>
   )
 }
-
-export default App

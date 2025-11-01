@@ -130,7 +130,7 @@ export default function EquipeCalendarPage() {
   async function onGenerateMonthForAllTeams() {
     try {
       setBusyGenAll(true)
-      await generateMonthAll({ year, month })
+      await generateMonthAll(year, month)
       await loadMonth()
     } catch (e:any) {
       alert(e?.message || 'Génération impossible (toutes équipes)')

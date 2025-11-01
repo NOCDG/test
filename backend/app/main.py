@@ -8,6 +8,12 @@ from app.db.seed_holidays_fr import seed as seed_holidays
 
 app = FastAPI(title="FEUILLE_GARDE API")
 
+
+# Autorise Vite en dev
+origins = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
 # 💡 En dev, autorise tout pour débloquer. Tu pourras resserrer plus tard.
 app.add_middleware(
     CORSMiddleware,
@@ -33,10 +39,3 @@ app.include_router(affectations.router)
 app.include_router(auth.router)
 app.include_router(users_me.router)
 app.include_router(roles.router)
-
-# DEBUG — affiche toutes les routes chargées
-for r in app.routes:
-    try:
-        print("ROUTE:", r.path, getattr(r, "methods", None), getattr(r, "name", None))
-    except Exception:
-        pass

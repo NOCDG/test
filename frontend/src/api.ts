@@ -1,23 +1,20 @@
 // src/api.ts
 import axios, { AxiosError } from "axios";
 
-/* =========================================================
- * Axios instance + helpers
- * =======================================================*/
+/* ============================
+   AXIOS + HELPERS
+============================ */
 
 export const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL || "http://127.0.0.1:8000",
-  // withCredentials: false,
 });
 
-// Injecte le token à chaque requête
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem("token");
   if (token) config.headers.Authorization = `Bearer ${token}`;
   return config;
 });
 
-// Lisible pour afficher les erreurs FastAPI côté UI
 export function apiErrorMessage(err: unknown): string {
   const e = err as AxiosError<any>;
   const data = e?.response?.data;
@@ -28,400 +25,322 @@ export function apiErrorMessage(err: unknown): string {
   return e.message || "Erreur réseau";
 }
 
-/* =========================================================
- * Types (light)
- * =======================================================*/
-
+/* ============================
+   TYPES LIGHT
+============================ */
 export type Role = "ADMIN" | "OFFICIER" | "OPE" | "CHEF_EQUIPE" | "ADJ_CHEF_EQUIPE" | "AGENT";
-
-export type UserMe = {
-  id: number;
-  email: string;
-  nom?: string;
-  prenom?: string;
-  full_name?: string;
-  equipe_id?: number | null;
-  equipe_nom?: string | null;
-  roles: Role[];
-  statut?: string | null; // "pro" | "volontaire" | "mixte" | ...
-};
+export type UserMe = { id: number; email: string; full_name?: string; equipe_id?: number|null; roles: Role[]; };
 
 export type Personnel = {
   id: number;
-  nom: string;
-  prenom: string;
-  email?: string | null;
-  telephone?: string | null;
-  statut?: string | null;
-  equipe_id?: number | null;
+  nom: string; prenom: string;
+  email?: string|null; telephone?: string|null; statut?: string|null;
+  equipe_id?: number|null;
 };
 
-export type Competence = {
-  id: number;
-  code?: string | null; // ex: SOG, INC2, ...
-  nom: string;
-  description?: string | null;
-};
-
-export type PersonnelCompetence = {
-  id: number;
-  personnel_id: number;
-  competence_id: number;
-  date_obtention?: string | null; // ISO
-  date_expiration?: string | null; // ISO
-};
-
-export type Equipe = {
-  id: number;
-  nom: string; // A, B, C, D...
-  couleur?: string | null;
-};
-
-export type Piquet = {
-  id: number;
-  nom: string;
-  description?: string | null;
-};
+export type Competence = { id: number; code?: string|null; nom: string; description?: string|null; };
+export type Equipe = { id: number; code: string; libelle: string; couleur?: string|null };
+export type Piquet = { id: number; code: string; libelle: string };
 
 export type Garde = {
-  id: number;
-  date: string; // ISO yyyy-mm-dd
-  slot: "JOUR" | "NUIT";
-  is_weekend: boolean;
-  is_holiday: boolean;
-  equipe_id?: number | null;
+  id: number; date: string; slot: "JOUR"|"NUIT";
+  is_weekend: boolean; is_holiday: boolean; equipe_id?: number|null;
 };
 
-export type Affectation = {
-  id: number;
-  garde_id: number;
-  piquet_id: number;
-  personnel_id: number;
-};
+export type Affectation = { id: number; garde_id: number; piquet_id: number; personnel_id: number; };
 
-export type SuggestionMini = {
-  id: number;
-  nom: string;
-  prenom: string;
-  equipe_id?: number | null;
-};
+export type SuggestionMini = { id: number; nom: string; prenom: string; equipe_id?: number|null; };
 
-/* =========================================================
- * AUTH
- * =======================================================*/
-
-export async function login(email: string, password: string): Promise<{ access_token: string; token_type: string; roles: Role[] }> {
+/* ============================
+   AUTH
+============================ */
+export async function login(email: string, password: string): Promise<{ access_token: string; token_type: string; roles: Role[] }>{
   const r = await api.post("/auth/login", { email, password });
-  const token = r.data?.access_token as string | undefined;
-  if (token) localStorage.setItem("token", token);
-  return r.data;
+  // tolérant si le backend renvoie token au lieu de access_token
+  const data = r.data || {};
+  const token = data.access_token ?? data.token ?? data.jwt ?? null;
+  if (!token) throw new Error("Réponse invalide du serveur (pas de token).");
+  localStorage.setItem("token", token);
+  return { access_token: token, token_type: "bearer", roles: data.roles ?? [] };
 }
 
-export function logout() {
+export function logout(){
   localStorage.removeItem("token");
   localStorage.removeItem("me");
 }
 
-export async function getMe(): Promise<UserMe> {
+export async function getMe(): Promise<UserMe>{
   const r = await api.get("/users/me");
   localStorage.setItem("me", JSON.stringify(r.data));
   return r.data;
 }
 
-/* =========================================================
- * ROLES (affectation de rôles aux personnels)
- * (adapte si tes routes diffèrent, ex: /roles/assign)
- * =======================================================*/
+export function getCachedMe(): UserMe | null {
+  const raw = localStorage.getItem("me");
+  return raw ? JSON.parse(raw) as UserMe : null;
+}
+export function setCachedMe(u: UserMe | null){
+  if (!u) localStorage.removeItem("me");
+  else localStorage.setItem("me", JSON.stringify(u));
+}
 
+/* ============================
+   ROLES
+============================ */
 export async function listAllRoles(): Promise<Role[]> {
-  // soit statique, soit exposé par /roles
-  // fallback: retourne la liste des rôles connus
-  try {
-    const r = await api.get("/roles");
-    return r.data; // string[]
-  } catch {
-    return ["ADMIN", "OFFICIER", "OPE", "CHEF_EQUIPE", "ADJ_CHEF_EQUIPE", "AGENT"];
-  }
+  try { const r = await api.get("/roles"); return r.data; }
+  catch { return ["ADMIN","OFFICIER","OPE","CHEF_EQUIPE","ADJ_CHEF_EQUIPE","AGENT"]; }
+}
+export async function listPersonnelRoles(personnel_id: number): Promise<Role[]>{
+  const r = await api.get(`/roles/${personnel_id}`); return r.data;
+}
+export async function assignRoleToPersonnel(personnel_id: number, role: Role){
+  const r = await api.post("/roles/assign", { personnel_id, role }); return r.data;
+}
+export async function removeRoleFromPersonnel(personnel_id: number, role: Role){
+  const r = await api.delete("/roles/assign", { params: { personnel_id, role } }); return r.data;
 }
 
-export async function listPersonnelRoles(personnel_id: number): Promise<Role[]> {
-  const r = await api.get(`/roles/${personnel_id}`);
-  return r.data; // string[]
+/* ============================
+   PERSONNELS
+============================ */
+export async function listPersonnels(equipe_id?: number): Promise<Personnel[]>{
+  const r = await api.get("/personnels", { params: equipe_id ? { equipe_id } : {} }); return r.data;
+}
+export async function getPersonnel(id: number): Promise<Personnel>{
+  const r = await api.get(`/personnels/${id}`); return r.data;
+}
+export async function createPersonnel(payload: Partial<Personnel>): Promise<Personnel>{
+  const r = await api.post("/personnels", payload); return r.data;
+}
+export async function updatePersonnel(id: number, payload: Partial<Personnel>): Promise<Personnel>{
+  const r = await api.put(`/personnels/${id}`, payload); return r.data;
+}
+export async function deletePersonnel(id: number){
+  const r = await api.delete(`/personnels/${id}`); return r.data;
+}
+export async function setPersonnelEquipe(personnel_id: number, equipe_id: number | null){
+  // si non dispo en PATCH, tu peux remplacer par PUT /personnels/{id}
+  const r = await api.patch(`/personnels/${personnel_id}/equipe`, { equipe_id }); return r.data;
 }
 
-export async function assignRoleToPersonnel(personnel_id: number, role: Role) {
-  // endpoint courant généralement POST /roles/assign
-  const r = await api.post("/roles/assign", { personnel_id, role });
+export async function deletePersonnelCompetenceByLink(link_id: number){
+  const r = await api.delete(`/personnels/competences/${link_id}`);
   return r.data;
 }
 
-export async function removeRoleFromPersonnel(personnel_id: number, role: Role) {
-  // parfois DELETE /roles/assign?personnel_id=&role=
-  const r = await api.delete("/roles/assign", { params: { personnel_id, role } });
+/* --- compétences d’un personnel --- */
+export async function addCompetenceToPersonnel(personnel_id: number, competence_id: number, date_obtention?: string, date_expiration?: string){
+  const r = await api.post(`/personnels/${personnel_id}/competences`, { competence_id, date_obtention, date_expiration }); return r.data;
+}
+export async function deleteCompetenceFromPersonnel(personnel_id: number, competence_id: number){
+  const r = await api.delete(`/personnels/${personnel_id}/competences/${competence_id}`); return r.data;
+}
+export async function listCompetencesOfPersonnel(personnel_id: number){
+  const r = await api.get(`/personnels/${personnel_id}/competences`); return r.data;
+}
+
+/* ============================
+   COMPETENCES
+============================ */
+export async function listCompetences(): Promise<Competence[]>{
+  const r = await api.get("/competences"); return r.data;
+}
+export async function createCompetence(payload: { nom: string; description?: string; code?: string }): Promise<Competence>{
+  const r = await api.post("/competences", payload); return r.data;
+}
+export async function updateCompetence(id: number, payload: Partial<Competence>): Promise<Competence>{
+  const r = await api.put(`/competences/${id}`, payload); return r.data;
+}
+export async function deleteCompetence(id: number){
+  const r = await api.delete(`/competences/${id}`); return r.data;
+}
+
+/* ============================
+   EQUIPES
+============================ */
+export async function listEquipes(): Promise<Equipe[]>{
+  const r = await api.get("/equipes"); return r.data;
+}
+export async function createEquipe(payload: { nom: string; couleur?: string|null }): Promise<Equipe>{
+  const r = await api.post("/equipes", payload); return r.data;
+}
+export async function updateEquipe(id: number, payload: Partial<Equipe>): Promise<Equipe>{
+  const r = await api.put(`/equipes/${id}`, payload); return r.data;
+}
+export async function deleteEquipe(id: number){
+  const r = await api.delete(`/equipes/${id}`); return r.data;
+}
+
+/* ============================
+   PIQUETS (+ compétences)
+============================ */
+
+// Créer un piquet { code, libelle, exigences?: number[] }
+export async function createPiquet(payload: { code: string; libelle: string; exigences?: number[] }) {
+  const r = await api.post('/piquets', payload);
   return r.data;
 }
 
-/* =========================================================
- * PERSONNELS
- * =======================================================*/
-
-export async function listPersonnels(equipe_id?: number): Promise<Personnel[]> {
-  const r = await api.get("/personnels", { params: equipe_id ? { equipe_id } : {} });
+// Lister
+export async function listPiquets() {
+  const r = await api.get('/piquets');
   return r.data;
 }
 
-export async function getPersonnel(id: number): Promise<Personnel> {
-  const r = await api.get(`/personnels/${id}`);
-  return r.data;
+// Supprimer
+export async function deletePiquet(piquet_id: number) {
+  await api.delete(`/piquets/${piquet_id}`);
+  return true;
 }
 
-export async function createPersonnel(payload: Partial<Personnel>): Promise<Personnel> {
-  const r = await api.post("/personnels", payload);
-  return r.data;
-}
-
-export async function updatePersonnel(id: number, payload: Partial<Personnel>): Promise<Personnel> {
-  const r = await api.put(`/personnels/${id}`, payload);
-  return r.data;
-}
-
-export async function deletePersonnel(id: number) {
-  const r = await api.delete(`/personnels/${id}`);
-  return r.data;
-}
-
-export async function setPersonnelEquipe(personnel_id: number, equipe_id: number | null) {
-  // selon ton back: soit PATCH /personnels/{id}/equipe, soit PUT /personnels/{id}
-  const r = await api.patch(`/personnels/${personnel_id}/equipe`, { equipe_id });
-  return r.data;
-}
-
-/* =========================================================
- * COMPETENCES
- * =======================================================*/
-
-export async function listCompetences(): Promise<Competence[]> {
-  const r = await api.get("/competences");
-  return r.data;
-}
-
-export async function createCompetence(payload: { nom: string; description?: string; code?: string }): Promise<Competence> {
-  const r = await api.post("/competences", payload);
-  return r.data;
-}
-
-export async function updateCompetence(id: number, payload: Partial<Competence>): Promise<Competence> {
-  const r = await api.put(`/competences/${id}`, payload);
-  return r.data;
-}
-
-export async function deleteCompetence(id: number) {
-  const r = await api.delete(`/competences/${id}`);
-  return r.data;
-}
-
-/* ========= COMPÉTENCES DU PERSONNEL ========= */
-
-/**
- * Ajoute une compétence à un personnel
- */
-export async function addCompetenceToPersonnel(personnel_id: number, competence_id: number, date_obtention?: string, date_expiration?: string) {
-  const r = await api.post(`/personnels/${personnel_id}/competences`, {
-    competence_id,
-    date_obtention,
-    date_expiration,
-  });
-  return r.data;
-}
-
-/**
- * Supprime une compétence d’un personnel
- */
-export async function deleteCompetenceFromPersonnel(personnel_id: number, competence_id: number) {
-  const r = await api.delete(`/personnels/${personnel_id}/competences/${competence_id}`);
-  return r.data;
-}
-
-/**
- * Liste les compétences d’un personnel (si ta page les affiche)
- */
-export async function listCompetencesOfPersonnel(personnel_id: number) {
-  const r = await api.get(`/personnels/${personnel_id}/competences`);
-  return r.data;
-}
-
-// ✅ Alias pour compatibilité avec PersonnelsPage.tsx
-export async function deletePersonnelCompetence(personnel_id: number, competence_id: number) {
-  return deleteCompetenceFromPersonnel(personnel_id, competence_id);
-}
-
-/* =========================================================
- * EQUIPES
- * =======================================================*/
-
-export async function listEquipes(): Promise<Equipe[]> {
-  const r = await api.get("/equipes");
-  return r.data;
-}
-
-export async function createEquipe(payload: { nom: string; couleur?: string | null }): Promise<Equipe> {
-  const r = await api.post("/equipes", payload);
-  return r.data;
-}
-
-export async function updateEquipe(id: number, payload: Partial<Equipe>): Promise<Equipe> {
-  const r = await api.put(`/equipes/${id}`, payload);
-  return r.data;
-}
-
-export async function deleteEquipe(id: number) {
-  const r = await api.delete(`/equipes/${id}`);
-  return r.data;
-}
-
-/* =========================================================
- * PIQUETS + liaisons compétences de piquet
- * =======================================================*/
-
-export async function listPiquets(): Promise<Piquet[]> {
-  const r = await api.get("/piquets");
-  return r.data;
-}
-
-export async function createPiquet(payload: { nom: string; description?: string | null }): Promise<Piquet> {
-  const r = await api.post("/piquets", payload);
-  return r.data;
-}
-
-export async function updatePiquet(id: number, payload: Partial<Piquet>): Promise<Piquet> {
-  const r = await api.put(`/piquets/${id}`, payload);
-  return r.data;
-}
-
-export async function deletePiquet(id: number) {
-  const r = await api.delete(`/piquets/${id}`);
-  return r.data;
-}
-
-/* ========= PIQUETS / COMPÉTENCES DE PIQUET ========= */
-
-// déjà présents (garde si tu les as)
+// ➕ Ajouter une compétence requise à un piquet
+// (le back attend: POST /piquets/{piquet_id}/exigences  body: { competence_id })
 export async function addCompetenceToPiquet(piquet_id: number, competence_id: number) {
-  const r = await api.post(`/piquets/${piquet_id}/competences`, { competence_id });
-  return r.data;
+  const r = await api.post(`/piquets/${piquet_id}/exigences`, { competence_id });
+  return r.data; // renvoie PiquetRead à jour
 }
+
+// 🗑️ Retirer une compétence requise d’un piquet
+// (le back attend: DELETE /piquets/{piquet_id}/exigences/{competence_id})
 export async function removeCompetenceFromPiquet(piquet_id: number, competence_id: number) {
-  const r = await api.delete(`/piquets/${piquet_id}/competences/${competence_id}`);
+  const r = await api.delete(`/piquets/${piquet_id}/exigences/${competence_id}`);
+  return r.data; // renvoie PiquetRead à jour
+}
+
+// Réordonner
+export async function reorderPiquets(ids: number[]) {
+  const r = await api.put('/piquets/reorder', { piquet_ids: ids });
+  return r.data; // renvoie la liste à jour
+}
+
+
+/* ============================
+   GARDES
+============================ */
+export async function listGardes(params: { year: number; month: number; equipe_id?: number | '' }) {
+  const { year, month, equipe_id } = params;
+  const q: any = { year, month };
+  if (equipe_id !== undefined && equipe_id !== '') q.equipe_id = Number(equipe_id);
+  const r = await api.get('/gardes', { params: q });
+  return r.data as Garde[];
+}
+
+
+export async function generateMonthAll(
+  yearOrObj: number | string | { year: number | string; month: number | string },
+  monthMaybe?: number | string
+) {
+  let body: { year: number; month: number };
+
+  if (typeof yearOrObj === 'object' && yearOrObj !== null) {
+    body = { year: Number(yearOrObj.year), month: Number(yearOrObj.month) };
+  } else {
+    body = { year: Number(yearOrObj), month: Number(monthMaybe) };
+  }
+
+  const r = await api.post('/gardes/generate_month_all', body);
   return r.data;
 }
 
-// 👇 Aliases attendus par PiquetsPage.tsx
-export async function addPiquetCompetence(piquet_id: number, competence_id: number) {
+export async function generateMonth(year: number, month: number){
+  // variante semaine=NUIT uniquement
+  const r = await api.post("/gardes/generate_month", { year, month }); return r.data;
+}
+
+// Assigner une équipe à un jour/slot
+export async function assignTeam(payload: { date: string; slot: 'JOUR'|'NUIT'; equipe_id: number }) {
+  const r = await api.put('/gardes/assign_team', payload);
+  return r.data; // GardeRead
+}
+
+// Retirer l’équipe d’un jour/slot
+export async function clearTeam(payload: { date: string; slot: 'JOUR'|'NUIT' }) {
+  const r = await api.put('/gardes/clear_team', payload);
+  return r.data; // GardeRead
+}
+
+
+export type MyUpcoming = {
+  affectation_id: number;
+  garde_id: number;
+  date: string;
+  slot: "JOUR" | "NUIT";
+  is_weekend: boolean;
+  is_holiday: boolean;
+  piquet: { id: number; code: string; libelle?: string | null };
+  equipe?: { id: number; code: string; libelle?: string | null } | null; // 🔹 ajouté
+};
+
+
+// API
+export async function listMyUpcomingAffectations(limit = 10, fromISO?: string): Promise<MyUpcoming[]> {
+  const r = await api.get('/affectations/mine_upcoming', {
+    params: { limit, start: fromISO },
+  });
+  return r.data as MyUpcoming[];
+}
+
+/* ============================
+   AFFECTATIONS
+============================ */
+export async function listAffectations(garde_id?: number){
+  const r = await api.get("/affectations", { params: garde_id ? { garde_id } : {} }); return r.data as Affectation[];
+}
+export async function createAffectation(payload: { garde_id: number; piquet_id: number; personnel_id: number }){
+  const r = await api.post("/affectations", payload); return r.data as Affectation;
+}
+export async function deleteAffectation(id: number){
+  const r = await api.delete(`/affectations/${id}`); return r.data;
+}
+
+/* ============================
+   SUGGESTIONS
+============================ */
+export async function suggestPersonnels(garde_id: number, piquet_id: number): Promise<SuggestionMini[]>{
+  const r = await api.get(`/gardes/${garde_id}/suggest-personnels`, { params: { piquet_id } }); return r.data;
+}
+
+/* ============================
+   ALIAS DE COMPATIBILITÉ
+   (pour coller aux noms attendus dans tes pages)
+============================ */
+
+// PiquetsPage.tsx
+export async function addPiquetCompetence(piquet_id: number, competence_id: number){
   return addCompetenceToPiquet(piquet_id, competence_id);
 }
-export async function deletePiquetCompetence(piquet_id: number, competence_id: number) {
+export async function deletePiquetCompetence(piquet_id: number, competence_id: number){
   return removeCompetenceFromPiquet(piquet_id, competence_id);
 }
 
-// (Optionnel) lister les compétences d’un piquet si ta page en a besoin
-export async function listPiquetCompetences(piquet_id: number) {
-  const r = await api.get(`/piquets/${piquet_id}/competences`);
-  return r.data; // [{ competence_id, ...}] selon ton backend
+// EquipeCalendarPage.tsx
+export async function assignTeamToSlot(payload: { date: string; slot: "JOUR"|"NUIT"; equipe_id: number }) {
+  return assignTeam(payload);
+}
+export async function clearTeamFromSlot(payload: { date: string; slot: "JOUR"|"NUIT" }) {
+  return clearTeam(payload);
 }
 
-/* ========= REORDER PIQUETS ========= */
-
-/**
- * Réordonne les piquets selon un nouvel ordre d'ID.
- * 
- * Exemple backend (si tu le codes plus tard) :
- *   @router.post("/piquets/reorder")
- *   def reorder_piquets(order: list[int]) -> ...
- */
-export async function reorderPiquets(order: number[]) {
-  const r = await api.post("/piquets/reorder", { order });
-  return r.data;
+// PersonnelsPage.tsx
+export async function deletePersonnelCompetence(personnel_id: number, competence_id: number){
+  return deleteCompetenceFromPersonnel(personnel_id, competence_id);
 }
 
-/* =========================================================
- * GARDES
- * =======================================================*/
-
-// Liste les gardes d’un mois (filtrage équipe possible)
-export async function listGardes(year: number, month: number, equipe_id?: number): Promise<Garde[]> {
-  const r = await api.get("/gardes", { params: { year, month, equipe_id } });
-  return r.data;
+// Aliases CRUD "get/save" utilisés dans certains projets
+export async function getCompetences(){ return listCompetences(); }
+export async function saveCompetence(payload: Partial<Competence> & { id?: number }){
+  return payload.id ? updateCompetence(payload.id, payload) : createCompetence(payload as any);
 }
-
-// Crée toutes les gardes du mois (Semaine=NUIT; WE/JF=JOUR+NUIT)
-export async function generateMonthAll(year: number, month: number) {
-  const r = await api.post("/gardes/generate_month_all", { year, month });
-  return r.data; // { created, year, month }
+export async function getEquipes(){ return listEquipes(); }
+export async function saveEquipe(payload: Partial<Equipe> & { id?: number }){
+  return payload.id ? updateEquipe(payload.id, payload) : createEquipe(payload as any);
 }
-
-// (Variante “NUIT semaine seulement” si tu l’utilises encore)
-export async function generateMonth(year: number, month: number) {
-  const r = await api.post("/gardes/generate_month", { year, month });
-  return r.data;
+export async function getPiquets(){ return listPiquets(); }
+export async function savePiquet(payload: Partial<Piquet> & { id?: number }){
+  return payload.id ? updatePiquet(payload.id, payload) : createPiquet(payload as any);
 }
-
-// Affecter / retirer une équipe à une garde (date ISO)
-export async function assignTeam(dateISO: string, slot: "JOUR" | "NUIT", equipe_id: number) {
-  const r = await api.put("/gardes/assign_team", { date: dateISO, slot, equipe_id });
-  return r.data as Garde;
-}
-
-// ✅ Alias pour compatibilité avec EquipeCalendarPage.tsx
-export async function assignTeamToSlot(dateISO: string, slot: "JOUR" | "NUIT", equipe_id: number) {
-  return assignTeam(dateISO, slot, equipe_id);
-}
-
-export async function clearTeam(dateISO: string, slot: "JOUR" | "NUIT") {
-  const r = await api.put("/gardes/clear_team", { date: dateISO, slot });
-  return r.data as Garde;
-}
-
-/* =========================================================
- * AFFECTATIONS (poser un agent sur un piquet d’une garde)
- * =======================================================*/
-
-export async function listAffectations(garde_id?: number) {
-  const r = await api.get("/affectations", { params: garde_id ? { garde_id } : {} });
-  return r.data as Affectation[];
-}
-
-export async function createAffectation(payload: { garde_id: number; piquet_id: number; personnel_id: number }) {
-  const r = await api.post("/affectations", payload);
-  return r.data as Affectation;
-}
-
-export async function deleteAffectation(id: number) {
-  const r = await api.delete(`/affectations/${id}`);
-  return r.data;
-}
-
-/* =========================================================
- * SUGGESTIONS (qui peut tenir ce piquet pour cette garde)
- * =======================================================*/
-
-export async function suggestPersonnels(garde_id: number, piquet_id: number): Promise<SuggestionMini[]> {
-  const r = await api.get(`/gardes/${garde_id}/suggest-personnels`, { params: { piquet_id } });
-  return r.data;
-}
-
-/* =========================================================
- * Utils session côté front
- * =======================================================*/
-
-export function getCachedMe(): UserMe | null {
-  const raw = localStorage.getItem("me");
-  return raw ? (JSON.parse(raw) as UserMe) : null;
-}
-
-export function setCachedMe(u: UserMe | null) {
-  if (!u) {
-    localStorage.removeItem("me");
-  } else {
-    localStorage.setItem("me", JSON.stringify(u));
-  }
+export async function getPersonnels(){ return listPersonnels(); }
+export async function savePersonnel(payload: Partial<Personnel> & { id?: number }){
+  return payload.id ? updatePersonnel(payload.id, payload) : createPersonnel(payload as any);
 }
