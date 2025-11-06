@@ -211,3 +211,14 @@ class PersonnelRole(Base):
     role: Mapped[RoleEnum] = mapped_column(SAEnum(RoleEnum, name="roleenum"))
     personnel = relationship("Personnel", back_populates="roles")
     __table_args__ = (UniqueConstraint("personnel_id", "role", name="uq_personnel_role"),)
+
+try:
+    # si Postgres
+    from sqlalchemy.dialects.postgresql import JSONB as SAJSON
+except Exception:
+    from sqlalchemy import JSON as SAJSON
+
+class AppConfig(Base):
+    __tablename__ = "app_config"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    data: Mapped[dict] = mapped_column(SAJSON, default=dict)

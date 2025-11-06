@@ -14,7 +14,6 @@ html,body,#root { height:100%; margin:0; background:var(--bg); color:#eaf1ff; fo
 .layout { display:grid; grid-template-columns: 280px 1fr; gap:16px; }
 nav a { background:#210f72; color:rgb(255, 255, 255); padding:8px 12px; border-radius:10px; border:none; font-weight:600; cursor:pointer; text-decoration: none; }
 
-
 /* ---------- Login page ---------- */
 .login-wrap{
   min-height:100vh;

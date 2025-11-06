@@ -18,6 +18,7 @@ type AuthCtx = {
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
   logout: () => void;
+  hasAnyRole: (...roles: string[]) => boolean;
 };
 
 const Ctx = createContext<AuthCtx>(null!);
@@ -96,6 +97,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const hasAnyRole = (...need: string[]) => {
+    const roles = user?.roles ?? [];
+    if (!need || need.length === 0) return true;
+    return need.some(r => roles.includes(r));
+  };
+
   const logout = () => {
     localStorage.removeItem("token");
     localStorage.removeItem("me");
@@ -104,7 +111,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <Ctx.Provider value={{ user, loading, login, logout }}>
+    <Ctx.Provider value={{ user, loading, login, logout, hasAnyRole }}>
       {children}
     </Ctx.Provider>
   );

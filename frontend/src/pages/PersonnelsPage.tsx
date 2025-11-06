@@ -9,7 +9,15 @@ import {
   deletePersonnelCompetence,
   deletePersonnel,
   deletePersonnelCompetenceByLink,
+  listAllRoles,
+  // 🔽 ajouts pour l’édition inline
+  updatePersonnel,
+  setPersonnelEquipe,
+  listPersonnelRoles,
+  assignRoleToPersonnel,
+  removeRoleFromPersonnel,
 } from '../api'
+import type { Role, PersonnelCreateResponse } from '../api'
 import './personnels.css'
 
 // Récupère un "code" d'équipe à afficher (fallback vers nom)
@@ -29,6 +37,12 @@ export default function PersonnelsPage() {
   const [competences, setCompetences] = useState<any[]>([])
   const [byPerson, setByPerson] = useState<Record<number, any[]>>({})
 
+  // 🔽 rôles (options globales + rôles par personne)
+  const [roleOptions, setRoleOptions] = useState<Role[]>([])
+  const [byRoles, setByRoles] = useState<Record<number, Role[]>>({})
+
+  // création
+  const [selectedRoles, setSelectedRoles] = useState<Role[]>(['AGENT'])
   const [form, setForm] = useState({
     nom: '',
     prenom: '',
@@ -40,44 +54,80 @@ export default function PersonnelsPage() {
 
   const [search, setSearch] = useState('')
 
+  // --- ÉDITION INLINE ---
+  const [editingGradeId, setEditingGradeId] = useState<number | null>(null)
+  const [gradeDraft, setGradeDraft] = useState<string>('')
+
+  const [editingEquipeId, setEditingEquipeId] = useState<number | null>(null)
+  const [equipeDraft, setEquipeDraft] = useState<number | ''>('')
+
+  const [editingRolesId, setEditingRolesId] = useState<number | null>(null)
+  const [rolesDraft, setRolesDraft] = useState<Role[]>([])
+
+  // --- Modal mot de passe temporaire ---
+  const [tempPasswordModal, setTempPasswordModal] = useState<{ visible: boolean; pwd?: string }>({ visible: false })
+  const [pwdMasked, setPwdMasked] = useState(true)
+  const [copyStatus, setCopyStatus] = useState<string | null>(null)
+
   async function load() {
-    const [pers, eqs, comps] = await Promise.all([
+    // charge personnels/équipes/compétences + options rôles
+    const [pers, eqs, comps, rs] = await Promise.all([
       listPersonnels(),
       listEquipes(),
       listCompetences(),
+      listAllRoles().catch(() => ['ADMIN','OFFICIER','OPE','CHEF_EQUIPE','ADJ_CHEF_EQUIPE','AGENT'] as Role[]),
     ])
+
     setItems(pers)
     setEquipes(eqs)
     setCompetences(comps)
+    setRoleOptions(rs)
 
-    const map: Record<number, any[]> = {}
+    // map compétences par personne
+    const compMap: Record<number, any[]> = {}
+    // map rôles par personne
+    const roleMap: Record<number, Role[]> = {}
+
     await Promise.all(
       pers.map(async (p: any) => {
-        try { map[p.id] = await listCompetencesOfPersonnel(p.id) }
-        catch { map[p.id] = [] }
+        try { compMap[p.id] = await listCompetencesOfPersonnel(p.id) } catch { compMap[p.id] = [] }
+        try { roleMap[p.id] = await listPersonnelRoles(p.id) } catch { roleMap[p.id] = ['AGENT'] as Role[] }
       }),
     )
-    setByPerson(map)
+    setByPerson(compMap)
+    setByRoles(roleMap)
   }
 
   useEffect(() => { load() }, [])
 
+  // --- création ---
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (!form.nom || !form.prenom || !form.email) {
       alert('Champs requis manquants'); return
     }
-    const payload = { ...form, equipe_id: form.equipe_id ? Number(form.equipe_id) : null }
-    await createPersonnel(payload as any)
+    const payload = {
+      ...form,
+      equipe_id: form.equipe_id ? Number(form.equipe_id) : null,
+      roles: selectedRoles?.length ? selectedRoles : ['AGENT'],
+    }
+    const res: PersonnelCreateResponse = await createPersonnel(payload as any)
+
+    // modal mdp temporaire
+    setTempPasswordModal({ visible: true, pwd: res.temp_password })
+    setPwdMasked(true)
+    setCopyStatus(null)
+
     setForm({ nom: '', prenom: '', grade: '', email: '', statut: 'volontaire', equipe_id: '' })
+    setSelectedRoles(['AGENT'])
     await load()
   }
 
+  // --- compétences ---
   async function addComp(pid: number) {
     const cid = Number((document.getElementById(`comp-${pid}`) as HTMLSelectElement).value)
     const d = (document.getElementById(`date-${pid}`) as HTMLInputElement).value || undefined
     if (!cid) { alert('Sélectionner une compétence'); return }
-    // ✅ API attend (personnel_id, competence_id, date_obtention?, date_expiration?)
     await addCompetenceToPersonnel(pid, cid, d)
     const updated = await listCompetencesOfPersonnel(pid)
     setByPerson(prev => ({ ...prev, [pid]: updated }))
@@ -86,13 +136,69 @@ export default function PersonnelsPage() {
   async function onDeletePerson(pid: number){
     if (!confirm('Supprimer ce personnel et ses liaisons de compétences ?')) return
     await deletePersonnel(pid)
-    // Update immédiat du state (optimistic)
     setItems(prev => prev.filter(p => p.id !== pid))
     setByPerson(prev => {
       const c = {...prev}
       delete c[pid]
       return c
     })
+    setByRoles(prev => {
+      const c = {...prev}
+      delete c[pid]
+      return c
+    })
+  }
+
+  // --- édition inline : GRADE ---
+  function startEditGrade(p: any){
+    setEditingGradeId(p.id)
+    setGradeDraft(p.grade ?? '')
+  }
+  async function saveGrade(p: any){
+    const newGrade = (gradeDraft ?? '').trim()
+    if (newGrade !== (p.grade ?? '')) {
+      const updated = await updatePersonnel(p.id, { grade: newGrade })
+      // sync local
+      setItems(prev => prev.map(x => x.id === p.id ? { ...x, grade: updated.grade } : x))
+    }
+    setEditingGradeId(null)
+  }
+
+  // --- édition inline : EQUIPE ---
+  function startEditEquipe(p: any){
+    setEditingEquipeId(p.id)
+    setEquipeDraft(p.equipe_id ?? '')
+  }
+  async function saveEquipe(p: any){
+    const val = equipeDraft === '' ? null : Number(equipeDraft)
+    await setPersonnelEquipe(p.id, val)
+    setItems(prev => prev.map(x => x.id === p.id ? { ...x, equipe_id: val } : x))
+    setEditingEquipeId(null)
+  }
+
+  // --- édition inline : ROLES ---
+  function startEditRoles(p: any){
+    setEditingRolesId(p.id)
+    setRolesDraft(byRoles[p.id] ?? ['AGENT'])
+  }
+  async function saveRoles(p: any){
+    const current = new Set(byRoles[p.id] ?? ['AGENT'])
+    const next = new Set(rolesDraft.length ? rolesDraft : ['AGENT'])
+
+    // calcul diff
+    const toAdd: Role[] = []
+    const toDel: Role[] = []
+    next.forEach(r => { if (!current.has(r)) toAdd.push(r) })
+    current.forEach(r => { if (!next.has(r)) toDel.push(r) })
+
+    // appliquer les diffs (en série pour simplicité)
+    for (const r of toAdd) await assignRoleToPersonnel(p.id, r)
+    for (const r of toDel) await removeRoleFromPersonnel(p.id, r)
+
+    // resync
+    const fresh = await listPersonnelRoles(p.id).catch(()=> Array.from(next))
+    setByRoles(prev => ({ ...prev, [p.id]: fresh }))
+    setEditingRolesId(null)
   }
 
   const filtered = useMemo(() => {
@@ -104,10 +210,29 @@ export default function PersonnelsPage() {
   }, [items, search])
 
   // Helpers affichage compétences (compat libellés/nom)
-  const compCode = (pc: any) =>
-    pc?.competence?.code ?? pc?.competence?.nom ?? `#${pc?.competence_id}`
-  const compLabel = (pc: any) =>
-    pc?.competence?.libelle ?? pc?.competence?.nom ?? ''
+  const compCode = (pc: any) => pc?.competence?.code ?? pc?.competence?.nom ?? `#${pc?.competence_id}`
+  const compLabel = (pc: any) => pc?.competence?.libelle ?? pc?.competence?.nom ?? ''
+
+  // Copier dans le presse-papiers (modal mdp)
+  async function copyToClipboard(text: string) {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text)
+      } else {
+        const ta = document.createElement('textarea')
+        ta.value = text
+        document.body.appendChild(ta)
+        ta.select()
+        document.execCommand('copy')
+        document.body.removeChild(ta)
+      }
+      setCopyStatus('Copié !')
+      setTimeout(() => setCopyStatus(null), 2000)
+    } catch {
+      setCopyStatus("Échec du copier")
+      setTimeout(() => setCopyStatus(null), 2000)
+    }
+  }
 
   return (
     <div className="pg-container">
@@ -159,11 +284,30 @@ export default function PersonnelsPage() {
               <option value="">—</option>
               {equipes.map((eq: any) => (
                 <option key={eq.id} value={eq.id}>
-                  {/* compat: affiche code si existant, sinon nom */}
                   {(eq.code ?? eq.nom) as string}
                 </option>
               ))}
             </select>
+          </div>
+
+          <div className="pg-field" style={{ gridColumn: 'span 2' }}>
+            <label className="pg-label">🎚️ Rôles</label>
+            <select
+              multiple
+              className="pg-input"
+              size={Math.min(roleOptions.length || 6, 8)}
+              value={selectedRoles as unknown as string[]}
+              onChange={(e) => {
+                const opts = Array.from(e.target.selectedOptions).map(o => o.value as Role)
+                setSelectedRoles(opts.length ? opts : ['AGENT'])
+              }}
+              style={{ minHeight: 96 }}
+            >
+              {roleOptions.map((r) => (
+                <option key={r} value={r}>{r}</option>
+              ))}
+           </select>
+            <small className="pg-help">Maintiens Ctrl/Cmd pour multisélection. Défaut : AGENT.</small>
           </div>
 
           <div className="pg-actions-right">
@@ -188,19 +332,106 @@ export default function PersonnelsPage() {
         {filtered.map((p: any) => {
           const pcs = byPerson[p.id] || []
           const teamCode = teamCodeFor(p, equipes)
+          const rolesOfP: Role[] = byRoles[p.id] ?? ['AGENT']
+
           return (
             <div key={p.id} className="pg-person-card">
               <div className="pg-person-head">
                 <div className="pg-person-head-left">
                   <div className="pg-avatar">{p.prenom?.[0] || '?'}{p.nom?.[0] || ''}</div>
                   <div>
-                    <div className="pg-person-name">{p.nom} {p.prenom}</div>
+                    <div className="pg-person-name">
+                      {p.nom} {p.prenom}
+                    </div>
                     <div className="pg-person-meta">
-                      🎖️ {p.grade || '—'}
+                      {/* Grade (inline edit) */}
+                      🎖️{' '}
+                      {editingGradeId === p.id ? (
+                        <input
+                          autoFocus
+                          className="pg-input-inline"
+                          value={gradeDraft}
+                          onChange={e => setGradeDraft(e.target.value)}
+                          onKeyDown={e => (e.key === 'Enter') && saveGrade(p)}
+                          onBlur={() => saveGrade(p)}
+                          placeholder="Grade"
+                        />
+                      ) : (
+                        <span className="pg-editable" onClick={() => startEditGrade(p)}>
+                          {p.grade || '—'} ✎
+                        </span>
+                      )}
+
+                      {/* Équipe (inline edit) */}
                       {teamCode ? (
-                        <span className={`pg-team-badge team-${String(teamCode).toLowerCase()}`}>🧩 {String(teamCode).toUpperCase()}</span>
-                      ) : null}
+                        <span className={`pg-team-badge team-${String(teamCode).toLowerCase()}`}>
+                          🧩
+                          {editingEquipeId === p.id ? (
+                            <select
+                              className="pg-input-inline"
+                              value={equipeDraft}
+                              onChange={e => setEquipeDraft(e.target.value ? Number(e.target.value) : '')}
+                              onBlur={() => saveEquipe(p)}
+                              onKeyDown={e => (e.key === 'Enter') && saveEquipe(p)}
+                            >
+                              <option value="">—</option>
+                              {equipes.map((eq: any) => (
+                                <option key={eq.id} value={eq.id}>{(eq.code ?? eq.nom) as string}</option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span className="pg-editable" onClick={() => startEditEquipe(p)}>
+                              {' '}{String(teamCode).toUpperCase()} ✎
+                            </span>
+                          )}
+                        </span>
+                      ) : (
+                        <span className="pg-team-badge">
+                          🧩 {editingEquipeId === p.id ? (
+                            <select
+                              className="pg-input-inline"
+                              value={equipeDraft}
+                              onChange={e => setEquipeDraft(e.target.value ? Number(e.target.value) : '')}
+                              onBlur={() => saveEquipe(p)}
+                              onKeyDown={e => (e.key === 'Enter') && saveEquipe(p)}
+                            >
+                              <option value="">—</option>
+                              {equipes.map((eq: any) => (
+                                <option key={eq.id} value={eq.id}>{(eq.code ?? eq.nom) as string}</option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span className="pg-editable" onClick={() => startEditEquipe(p)}>AUCUNE ✎</span>
+                          )}
+                        </span>
+                      )}
+
+                      {/* Statut + Rôles */}
                       {' '}• 🏷️ {p.statut}
+                      {' '}• 🎭{' '}
+                      {editingRolesId === p.id ? (
+                        <>
+                          <select
+                            multiple
+                            className="pg-input-inline"
+                            size={Math.min(roleOptions.length || 6, 8)}
+                            value={rolesDraft as unknown as string[]}
+                            onChange={(e) => {
+                              const vals = Array.from(e.target.selectedOptions).map(o => o.value as Role)
+                              setRolesDraft(vals.length ? vals : ['AGENT'])
+                            }}
+                            style={{ minHeight: 96 }}
+                          >
+                            {roleOptions.map(r => <option key={r} value={r}>{r}</option>)}
+                          </select>
+                          <button className="pg-btn-mini" onClick={() => saveRoles(p)}>Sauver</button>
+                          <button className="pg-btn-mini" onClick={() => setEditingRolesId(null)}>Annuler</button>
+                        </>
+                      ) : (
+                        <span className="pg-editable" onClick={() => startEditRoles(p)}>
+                          {rolesOfP.join(', ')} ✎
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -227,7 +458,6 @@ export default function PersonnelsPage() {
                       <button
                         onClick={async () => {
                           if (!confirm('Supprimer cette compétence ?')) return;
-                          // si la liaison a un id, on supprime par id, sinon on fallback sur (personnel, competence)
                           if (pc.id) {
                             await deletePersonnelCompetenceByLink(pc.id);
                           } else {
@@ -252,7 +482,6 @@ export default function PersonnelsPage() {
                     <option value="">Sélectionner…</option>
                     {competences.map((c: any) => (
                       <option key={c.id} value={c.id}>
-                        {/* compat: code/libelle vs nom */}
                         {(c.code ?? c.nom) as string}
                         {c.libelle || c.description ? ` — ${c.libelle ?? c.description}` : ''}
                       </option>
@@ -266,6 +495,46 @@ export default function PersonnelsPage() {
           )
         })}
       </section>
+
+      {/* --- Modal temporaire pour afficher le mot de passe --- */}
+      {tempPasswordModal.visible && (
+        <div className="pg-modal-backdrop" onClick={() => setTempPasswordModal({ visible: false })}>
+          <div className="pg-modal" onClick={(e)=>e.stopPropagation()}>
+            <h3>Utilisateur créé</h3>
+            <p>Copie le mot de passe temporaire et transmets-le à l'agent.</p>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+              <input
+                readOnly
+                value={pwdMasked ? (tempPasswordModal.pwd ?? '').replace(/./g, '•') : (tempPasswordModal.pwd ?? '')}
+                style={{ flex: 1, padding: 8, fontSize: 16 }}
+              />
+              <button
+                className="pg-btn-secondary"
+                onClick={() => setPwdMasked(prev => !prev)}
+                title={pwdMasked ? "Afficher" : "Masquer"}
+              >
+                {pwdMasked ? "👁️" : "🙈"}
+              </button>
+              <button
+                className="pg-btn-primary"
+                onClick={() => tempPasswordModal.pwd && copyToClipboard(tempPasswordModal.pwd)}
+                title="Copier le mot de passe"
+              >
+                Copier
+              </button>
+            </div>
+
+            {copyStatus ? <div style={{ marginBottom: 8 }}>{copyStatus}</div> : null}
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button className="pg-btn" onClick={() => setTempPasswordModal({ visible: false })}>
+                Fermer
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

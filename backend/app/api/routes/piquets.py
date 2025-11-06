@@ -34,6 +34,7 @@ def _to_read_schema(p: Piquet) -> PiquetRead:
 
 # -------- CRUD --------
 @router.post("/", response_model=PiquetRead)
+@router.post("", response_model=PiquetRead)
 def create_piquet(payload: PiquetCreate, db: Session = Depends(get_session)):
     # place en fin
     last_pos = db.scalar(select(Piquet.position).order_by(Piquet.position.desc()).limit(1)) or 0
@@ -47,11 +48,13 @@ def create_piquet(payload: PiquetCreate, db: Session = Depends(get_session)):
     return _to_read_schema(p)
 
 @router.get("/", response_model=list[PiquetRead])
+@router.get("", response_model=list[PiquetRead])
 def list_piquets(db: Session = Depends(get_session)):
     rows = db.execute(_query_piquet_with_exigences(db)).unique().scalars().all()
     return [_to_read_schema(p) for p in rows]
 
 @router.delete("/{piquet_id}", status_code=204)
+@router.delete("{piquet_id}", status_code=204)
 def delete_piquet(piquet_id: int, db: Session = Depends(get_session)):
     p = db.get(Piquet, piquet_id)
     if not p:
@@ -65,6 +68,7 @@ class AddExigencePayload(BaseModel):
     competence_id: int
 
 @router.post("/{piquet_id}/exigences", response_model=PiquetRead)
+@router.post("{piquet_id}/exigences", response_model=PiquetRead)
 def add_exigence(piquet_id: int, payload: AddExigencePayload, db: Session = Depends(get_session)):
     p = db.get(Piquet, piquet_id)
     if not p:
@@ -93,6 +97,7 @@ def add_exigence(piquet_id: int, payload: AddExigencePayload, db: Session = Depe
     return _to_read_schema(p)
 
 @router.delete("/{piquet_id}/exigences/{competence_id}", response_model=PiquetRead)
+@router.delete("{piquet_id}/exigences/{competence_id}", response_model=PiquetRead)
 def remove_exigence(piquet_id: int, competence_id: int, db: Session = Depends(get_session)):
     p = db.get(Piquet, piquet_id)
     if not p:
@@ -118,6 +123,7 @@ class ReorderPiquetsPayload(BaseModel):
     piquet_ids: List[int]  # ordre final des IDs
 
 @router.put("/reorder", response_model=list[PiquetRead])
+@router.put("reorder", response_model=list[PiquetRead])
 def reorder_piquets(payload: ReorderPiquetsPayload, db: Session = Depends(get_session)):
     # Met à jour position = index dans la liste (si tu veux commencer à 1, fais enumerate(..., start=1))
     for idx, pid in enumerate(payload.piquet_ids, start=0):

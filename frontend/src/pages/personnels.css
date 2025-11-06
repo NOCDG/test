@@ -151,3 +151,36 @@
   cursor: pointer;
 }
 .pg-btn-danger:hover { background: #991b1b; }
+
+/* backdrop */
+.pg-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1200;
+}
+
+/* modal */
+.pg-modal {
+  background: white;
+  padding: 18px;
+  border-radius: 8px;
+  min-width: 360px;
+  max-width: 90%;
+  box-shadow: 0 8px 30px rgba(0,0,0,0.25);
+}
+
+.pg-editable { cursor: pointer; border-bottom: 1px dashed transparent; }
+.pg-editable:hover { border-bottom-color: rgba(255,255,255,0.35); }
+
+.pg-input-inline {
+  padding: 4px 6px;
+  min-width: 120px;
+  border-radius: 6px;
+  border: 1px solid #d1d5db;
+  background: #fff;
+  font-size: 0.95rem;
+}

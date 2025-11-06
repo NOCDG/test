@@ -3,13 +3,18 @@ import { NavLink } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 
 export default function Nav() {
-  const { user, logout } = useAuth();
+  const { user, logout, hasAnyRole } = useAuth();
+
+  // Helper pour simplifier les vérifications de rôle
+  const can = (...roles: string[]) => hasAnyRole(...roles);
 
   const item = (to: string, label: string) => (
     <NavLink
       to={to}
       className={({ isActive }) =>
-        `px-3 py-2 rounded-xl ${isActive ? "bg-[#1b2544] text-white" : "bg-[#121a2f] text-[#eaf1ff]"}`
+        `px-3 py-2 rounded-xl ${
+          isActive ? "bg-[#1b2544] text-white" : "bg-[#121a2f] text-[#eaf1ff]"
+        }`
       }
       style={{ textDecoration: "none" }}
     >
@@ -28,18 +33,40 @@ export default function Nav() {
         justifyContent: "space-between",
       }}
     >
-      {/* Liens à gauche */}
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+      {/* --- Liens à gauche --- */}
+      <div
+        style={{
+          display: "flex",
+          gap: 8,
+          flexWrap: "wrap",
+          alignItems: "center",
+        }}
+      >
         {item("/", "🏠 Accueil")}
-        {item("/planning", "🗓️ Planification")}
-        {item("/personnels", "🧑‍🚒 Gestion du personnel")}
-        {item("/equipes", "🧩 Gestion équipes")}
-        {item("/competences", "🧠 Compétences")}
-        {item("/piquets", "🚒 Piquets")}
-        {item("/calendrier-equipe", "📅 Calendrier d'équipe")}
+
+        {/* Planification accessible aux encadrants et chefs */}
+        {can("ADMIN", "OFFICIER", "CHEF_EQUIPE", "ADJ_CHEF_EQUIPE") &&
+          item("/planning", "🗓️ Planification")}
+
+        {/* Pages gestion internes */}
+        {can("ADMIN", "OFFICIER") && (
+          <>
+            {item("/personnels", "🧑‍🚒 Gestion du personnel")}
+            {item("/equipes", "🧩 Gestion équipes")}
+            {item("/competences", "🧠 Compétences")}
+            {item("/piquets", "🚒 Piquets")}
+            {item("/calendrier-equipe", "📅 Calendrier d'équipe")}
+          </>
+        )}
+
+        {can("ADMIN") && item("/admin/settings", "⚙️ Paramètres")} 
+
+        {/* 🔹 Nouvelle page OPE : Saisie des gardes */}
+        {can("OPE", "ADMIN") && item("/ope/saisie-gardes", "🧾 Saisie gardes")}
+        {can("OPE", "ADMIN") && item("/ope/planning-lite", "📋 Planning (lecture seule)")}
       </div>
 
-      {/* Zone droite : utilisateur + logout */}
+      {/* --- Zone droite : utilisateur + logout --- */}
       <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
         {user && (
           <span

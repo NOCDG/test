@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { createCompetence, listCompetences, /* facultatifs si existants: */ updateCompetence as apiUpdateCompetence, deleteCompetence as apiDeleteCompetence } from '../api'
-import './personnels.css'
+import './equipe-calendar.css'
 
 export default function CompetencesPage(){
   const [items, setItems] = useState<any[]>([])

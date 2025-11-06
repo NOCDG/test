@@ -2,23 +2,70 @@ import React, { useEffect, useMemo, useState } from 'react'
 import {
   listEquipes, listPiquets, listGardes, generateMonth,
   listAffectations, createAffectation, deleteAffectation,
-  suggestPersonnels, listPersonnels
+  suggestPersonnels, listPersonnels, validateMonth, unvalidateMonth
 } from '../api'
+import { useAuth } from '../auth/AuthContext'
 import './planning.css'
 
-type Garde = {
-  id:number; date:string; slot:'JOUR'|'NUIT'; is_weekend:boolean; is_holiday:boolean; equipe_id:number|null;
-}
-type Piquet = { id:number; nom:string; description?:string|null; /* compat */ code?:string; libelle?:string; is_astreinte?:boolean }
-type Equipe = { id:number; nom:string; couleur?:string|null; /* compat */ code?:string; libelle?:string }
-type Affectation = { id:number; garde_id:number; piquet_id:number; personnel_id:number; created_at?:string }
-type Personnel = { id:number; nom:string; prenom:string; equipe_id?:number|null }
+type Slot = 'JOUR' | 'NUIT'
 
-export default function PlanningPage(){
+type Garde = {
+  id: number
+  date: string
+  slot: Slot
+  is_weekend: boolean
+  is_holiday: boolean
+  equipe_id: number | null
+  validated?: boolean
+  validated_at?: string | null
+}
+
+type Piquet = {
+  id: number
+  nom: string
+  description?: string | null
+  code?: string
+  libelle?: string
+  is_astreinte?: boolean
+}
+
+type Equipe = {
+  id: number
+  nom: string
+  couleur?: string | null
+  code?: string
+  libelle?: string
+}
+
+type Affectation = {
+  id: number
+  garde_id: number
+  piquet_id: number
+  personnel_id: number
+  created_at?: string
+}
+
+type Personnel = {
+  id: number
+  nom: string
+  prenom: string
+  equipe_id?: number | null
+}
+
+export default function PlanningPage() {
   const now = new Date()
   const [year, setYear] = useState(now.getFullYear())
-  const [month, setMonth] = useState(now.getMonth()+1)
-  const [equipeId, setEquipeId] = useState<number | ''>('')
+  const [month, setMonth] = useState(now.getMonth() + 1)
+
+  const { user, hasAnyRole } = useAuth()
+  const isChef = !!user?.roles?.some(r => r === 'CHEF_EQUIPE' || r === 'ADJ_CHEF_EQUIPE')
+  const myEquipeId = user?.equipe_id ?? null
+
+  // si chef: force l’équipe sur son équipe
+  const [equipeId, setEquipeId] = useState<number | ''>(isChef && myEquipeId ? myEquipeId : '')
+  useEffect(() => {
+    if (isChef && myEquipeId) setEquipeId(myEquipeId)
+  }, [isChef, myEquipeId])
 
   const [equipes, setEquipes] = useState<Equipe[]>([])
   const [piquets, setPiquets] = useState<Piquet[]>([])
@@ -26,79 +73,92 @@ export default function PlanningPage(){
   const [affByGarde, setAffByGarde] = useState<Record<number, Affectation[]>>({})
   const [allPersonnels, setAllPersonnels] = useState<Personnel[]>([])
 
+  // ---- droits / verrouillage ----
+  const [isMonthValidated, setIsMonthValidated] = useState(false)
+  const canAdminOff = hasAnyRole('ADMIN', 'OFFICIER')        // peut modifier/dévalider après validation
+  const canModify = !isMonthValidated || canAdminOff          // autorisation effective sur les affectations
+  const showActions = canModify;
+  const canValidate = isChef || canAdminOff                   // qui a le droit de valider
+
   const filteredGardes = useMemo(() => {
     if (!equipeId) return gardes
     const eid = Number(equipeId)
     return gardes.filter(g => g.equipe_id === eid)
   }, [gardes, equipeId])
 
-  const daysGrouped = useMemo(()=>{
+  const daysGrouped = useMemo(() => {
     const by = new Map<string, Garde[]>()
-    for(const g of filteredGardes){
+    for (const g of filteredGardes) {
       const key = g.date
-      if(!by.has(key)) by.set(key, [])
+      if (!by.has(key)) by.set(key, [])
       by.get(key)!.push(g)
     }
-    return Array.from(by.entries()).sort((a,b)=> a[0].localeCompare(b[0]))
+    return Array.from(by.entries()).sort((a, b) => a[0].localeCompare(b[0]))
   }, [filteredGardes])
 
   // panneau “ajouter”
-  const [panel, setPanel] = useState<{garde:Garde; piquet:Piquet} | null>(null)
+  const [panel, setPanel] = useState<{ garde: Garde; piquet: Piquet } | null>(null)
   const [search, setSearch] = useState('')
   const [suggests, setSuggests] = useState<Personnel[]>([])
   const [loadingSuggests, setLoadingSuggests] = useState(false)
 
   // ---- LOAD BASE ----
-  useEffect(()=>{
-    (async ()=>{
+  useEffect(() => {
+    ; (async () => {
       const [eqs, pqs, persons] = await Promise.all([listEquipes(), listPiquets(), listPersonnels()])
       setEquipes(eqs); setPiquets(pqs); setAllPersonnels(persons)
     })()
-  },[])
+  }, [])
 
-  type Garde = {
-  id:number; date:string; slot:'JOUR'|'NUIT'; is_weekend:boolean; is_holiday:boolean; equipe_id?: number | null;
-  }
+  async function loadMonth() {
+    // équipe obligatoire si chef (verrouille sur son équipe)
+    const equipeFilter =
+      isChef ? (myEquipeId ?? undefined)
+        : (equipeId !== '' ? Number(equipeId) : undefined)
 
-  async function loadMonth(){
-    if(!equipeId) return
-    // 🔧 API attend (year, month, equipe_id?) pas un objet
-    const gs:Garde[] = await listGardes({ year, month })
+    const gs: Garde[] = await listGardes({ year, month, equipe_id: equipeFilter as any })
     setGardes(gs)
-    // charge affectations pour chaque garde
+
     const map: Record<number, Affectation[]> = {}
-    await Promise.all(gs.map(async g=>{
+    await Promise.all(gs.map(async g => {
       map[g.id] = await listAffectations(g.id)
     }))
     setAffByGarde(map)
   }
 
-  useEffect(()=>{ loadMonth() },[year, month, equipeId])
+  useEffect(() => { loadMonth() }, [year, month, equipeId, isChef, myEquipeId])
 
-  async function onGenerate(){
-    if(!equipeId) return alert('Choisir une équipe')
-    // 🔧 la génération ne dépend pas de l’équipe côté back
+  useEffect(() => {
+    // Mois validé si au moins une garde et que toutes sont validated === true
+    const all = filteredGardes
+    const validated = all.length > 0 && all.every(g => (g as any).validated === true)
+    setIsMonthValidated(validated)
+  }, [filteredGardes])
+
+  async function onGenerate() {
+    if (!hasAnyRole('ADMIN', 'OFFICIER', 'OPE')) return
     await generateMonth(year, month)
     await loadMonth()
   }
 
   // ---- UTILS ----
-  function formatDate(iso:string){
-    const d = new Date(iso+'T00:00:00')
-    return d.toLocaleDateString(undefined, { weekday:'short', day:'2-digit', month:'short' })
+  function formatDate(iso: string) {
+    const d = new Date(iso + 'T00:00:00')
+    return d.toLocaleDateString(undefined, { weekday: 'short', day: '2-digit', month: 'short' })
   }
-  function persona(p:Personnel){ return `${p.nom} ${p.prenom}`.trim() }
+  function persona(p: Personnel) { return `${p.nom} ${p.prenom}`.trim() }
 
-  function affFor(gardeId:number, piquetId:number){
+  function affFor(gardeId: number, piquetId: number) {
     const list = affByGarde[gardeId] || []
-    return list.find(a=>a.piquet_id===piquetId)
+    return list.find(a => a.piquet_id === piquetId)
   }
 
-  async function openPanel(g:Garde, p:Piquet){
-    setPanel({garde:g, piquet:p})
+  async function openPanel(g: Garde, p: Piquet) {
+    if (!canModify) return
+    setPanel({ garde: g, piquet: p })
     setSearch('')
     setSuggests([])
-    try{
+    try {
       setLoadingSuggests(true)
       const res = await suggestPersonnels(g.id, p.id)
       setSuggests(res)
@@ -107,36 +167,79 @@ export default function PlanningPage(){
     }
   }
 
-  async function add(personnel_id:number){
-    if(!panel) return
-    try{
+  async function add(personnel_id: number) {
+    if (!panel) return
+    try {
       await createAffectation({ garde_id: panel.garde.id, piquet_id: panel.piquet.id, personnel_id })
       const updated = await listAffectations(panel.garde.id)
-      setAffByGarde(prev => ({...prev, [panel.garde.id]: updated}))
+      setAffByGarde(prev => ({ ...prev, [panel.garde.id]: updated }))
       setPanel(null)
-    }catch(e:any){
+    } catch (e: any) {
       alert(e?.message || 'Affectation impossible')
     }
   }
 
-  async function remove(aff:Affectation){
-    if(!confirm('Supprimer cette affectation ?')) return
+  async function remove(aff: Affectation) {
+    if (!canModify) return
+    if (!confirm('Supprimer cette affectation ?')) return
     await deleteAffectation(aff.id)
     const updated = await listAffectations(aff.garde_id)
-    setAffByGarde(prev => ({...prev, [aff.garde_id]: updated}))
+    setAffByGarde(prev => ({ ...prev, [aff.garde_id]: updated }))
   }
 
-  const filteredManual = useMemo(()=>{
+  const filteredManual = useMemo(() => {
     const q = search.trim().toLowerCase()
-    if(!q) return []
+    if (!q) return []
     return allPersonnels
       .filter(p => persona(p).toLowerCase().includes(q))
       .slice(0, 20)
   }, [search, allPersonnels])
 
-  // helpers d’affichage: compat code/libelle vs nom/description
-  const piquetCode = (p:Piquet) => p.code ?? p.nom
-  const piquetLib  = (p:Piquet) => p.libelle ?? p.description ?? ''
+  const piquetCode = (p: Piquet) => p.code ?? p.nom
+  const piquetLib = (p: Piquet) => p.libelle ?? p.description ?? ''
+
+  // ---- handlers validation / dévalidation ----
+  async function handleToggleValidation(nextChecked: boolean) {
+    const equipeFilter =
+      isChef ? (myEquipeId ?? undefined)
+        : (equipeId !== '' ? Number(equipeId) : undefined)
+
+    if (nextChecked) {
+      // VALIDATION
+      if (!canValidate) {
+        alert("Vous n'avez pas les droits pour valider.")
+        return
+      }
+      // si non-chef (ex: admin) sans équipe choisie, on évite un call global par erreur
+      if (!isChef && !equipeFilter) {
+        alert("Veuillez choisir une équipe avant de valider.")
+        return
+      }
+      const ok = window.confirm(
+        "Confirmer la validation de la feuille de garde du mois ?\n\n" +
+        "Après validation, elle ne sera plus modifiable par les chefs d'équipe.\n" +
+        "Seuls ADMIN et OFFICIER pourront modifier ou dévalider."
+      )
+      if (!ok) return
+      await validateMonth({ year, month, equipe_id: equipeFilter as any })
+      await loadMonth()
+      return
+    } else {
+      // DEVALIDATION
+      if (!canAdminOff) {
+        alert("Dévalidation réservée à ADMIN et OFFICIER.")
+        return
+      }
+      const ok = window.confirm(
+        "Voulez-vous vraiment dévalider la feuille de garde du mois ?\n\n" +
+        "Elle redevient modifiable par les chefs d'équipe."
+      )
+      if (!ok) return
+      await unvalidateMonth({ year, month, equipe_id: equipeFilter as any })
+      await loadMonth()
+      return
+    }
+  }
 
   return (
     <div className="pl-container">
@@ -144,34 +247,73 @@ export default function PlanningPage(){
 
       {/* Barre de sélection */}
       <div className="pl-toolbar">
-        <select value={equipeId} onChange={e=>setEquipeId(e.target.value ? Number(e.target.value) : '')}>
-          <option value="">Équipe…</option>
-          {equipes.map(eq=>(
+        <select
+          value={isChef ? (myEquipeId ?? '') : equipeId}
+          onChange={e => setEquipeId(e.target.value ? Number(e.target.value) : '')}
+          disabled={isChef}
+          title={isChef ? 'Accès limité à votre équipe' : 'Choisir une équipe'}
+        >
+          <option value="">{isChef ? 'Mon équipe' : 'Équipe…'}</option>
+          {equipes.map(eq => (
             <option key={eq.id} value={eq.id}>
               {(eq.code ?? eq.nom)} {eq.libelle ? `— ${eq.libelle}` : ''}
             </option>
           ))}
         </select>
 
-        <select value={month} onChange={e=>setMonth(Number(e.target.value))}>
-          {Array.from({length:12}, (_,i)=>i+1).map(m=>
-            <option key={m} value={m}>{new Date(2000,m-1,1).toLocaleDateString(undefined,{month:'long'})}</option>
+        <select value={month} onChange={e => setMonth(Number(e.target.value))}>
+          {Array.from({ length: 12 }, (_, i) => i + 1).map(m =>
+            <option key={m} value={m}>{new Date(2000, m - 1, 1).toLocaleDateString(undefined, { month: 'long' })}</option>
           )}
         </select>
 
-        <select value={year} onChange={e=>setYear(Number(e.target.value))}>
-          {Array.from({length:5}, (_,i)=> now.getFullYear()-1 + i).map(y=>
+        <select value={year} onChange={e => setYear(Number(e.target.value))}>
+          {Array.from({ length: 5 }, (_, i) => now.getFullYear() - 1 + i).map(y =>
             <option key={y} value={y}>{y}</option>
           )}
         </select>
 
         <button className="pl-btn" onClick={loadMonth}>🔄 Recharger</button>
+
+        {/* --- Validation / Dévalidation du mois --- */}
+        <label
+          className="pl-switch"
+          title={
+            isMonthValidated
+              ? (canAdminOff ? 'Dévalider (ADMIN/OFFICIER)' : 'Feuille validée – lecture seule pour les chefs')
+              : (canValidate ? 'Valider la feuille (mois)' : 'Vous ne pouvez pas valider')
+          }
+        >
+          <input
+            type="checkbox"
+            checked={isMonthValidated}
+            onChange={async (e) => {
+              try {
+                await handleToggleValidation(e.target.checked)
+              } catch (err: any) {
+                alert(err?.message || "Erreur lors de la mise à jour de la validation")
+                // recharger pour resynchroniser l'état
+                await loadMonth()
+              }
+            }}
+          />
+          <span>{isMonthValidated ? 'Feuille validée' : 'Valider la feuille'}</span>
+        </label>
+
+        {isMonthValidated && (
+          <span
+            className="pl-badge-ok"
+            title={canAdminOff ? 'Modifiable/Dévalidable (ADMIN/OFFICIER)' : 'Verrouillée pour les chefs'}
+          >
+            ✅ Validée
+          </span>
+        )}
       </div>
 
       {/* Grille des jours */}
       <div className="pl-grid">
         {daysGrouped.length === 0 && (
-          <div className="pl-empty">Aucune garde pour ce mois/équipe. Clique sur “Générer le mois”.</div>
+          <div className="pl-empty">Aucune garde pour ce mois/équipe.</div>
         )}
 
         {daysGrouped.map(([iso, gs]) => {
@@ -181,6 +323,7 @@ export default function PlanningPage(){
 
           const renderCard = (g: Garde | null) => {
             if (!g) return null
+            const cardLocked = !canModify
             return (
               <div key={g.id} className="pl-day">
                 <div className="pl-day-head">
@@ -188,9 +331,10 @@ export default function PlanningPage(){
                   {badge && <span className="pl-chip">{badge}</span>}
                 </div>
 
-                <div className={`pl-garde ${g.slot === 'JOUR' ? 'day' : 'night'}`}>
+                <div className={`pl-garde ${g.slot === 'JOUR' ? 'day' : 'night'} ${cardLocked ? 'locked' : ''}`}>
                   <div className="pl-garde-head">
                     <b>{g.slot}</b>
+                    {g.validated && <span className="pl-chip small" title={g.validated_at ? `Validée le ${new Date(g.validated_at).toLocaleString()}` : 'Validée'}>validée</span>}
                   </div>
 
                   <div className="pl-rows">
@@ -202,19 +346,25 @@ export default function PlanningPage(){
                       return (
                         <div key={p.id} className="pl-row">
                           <div className="pl-piquet">{piquetCode(p)}</div>
-                          <div className="pl-assignee">
+                          <div className="pl-assignee" title={piquetLib(p)}>
                             {aff ? (
-                              <span className="pl-pill" title={piquetLib(p)}>{personaTxt}</span>
+                              <span className="pl-pill">{personaTxt}</span>
                             ) : (
                               <span className="pl-empty-small">—</span>
                             )}
                           </div>
                           <div className="pl-actions">
-                            {!aff ? (
-                              <button className="pl-btn-mini" onClick={() => openPanel(g, p)}>Ajouter</button>
-                            ) : (
-                              <button className="pl-btn-danger-mini" onClick={() => remove(aff!)}>Suppr.</button>
-                            )}
+                            {showActions ? (
+                              !aff ? (
+                                <button className="pl-btn-mini" onClick={() => openPanel(g, p)}>
+                                  Ajouter
+                                </button>
+                              ) : (
+                                <button className="pl-btn-danger-mini" onClick={() => remove(aff!)}>
+                                  Suppr.
+                                </button>
+                              )
+                            ) : null}
                           </div>
                         </div>
                       )
@@ -245,7 +395,7 @@ export default function PlanningPage(){
                 </div>
                 <div className="pl-panel-sub">{piquetLib(panel.piquet)}</div>
               </div>
-              <button className="pl-x" onClick={()=>setPanel(null)}>✖</button>
+              <button className="pl-x" onClick={() => setPanel(null)}>✖</button>
             </div>
 
             <div className="pl-panel-block">
@@ -256,8 +406,8 @@ export default function PlanningPage(){
                 <div className="pl-muted">Aucune suggestion</div>
               ) : (
                 <div className="pl-suggests">
-                  {suggests.map((s:any)=>(
-                    <button key={s.id} className="pl-suggest" onClick={()=>add(s.id)}>
+                  {suggests.map((s: any) => (
+                    <button key={s.id} className="pl-suggest" onClick={() => add(s.id)}>
                       {s.nom} {s.prenom} {s.equipe_id ? <span className="pl-chip">EQ {s.equipe_id}</span> : null}
                     </button>
                   ))}
@@ -267,11 +417,15 @@ export default function PlanningPage(){
 
             <div className="pl-panel-block">
               <div className="pl-subtitle">🔎 Recherche</div>
-              <input className="pl-input" placeholder="Nom / Prénom…"
-                     value={search} onChange={e=>setSearch(e.target.value)} />
+              <input
+                className="pl-input"
+                placeholder="Nom / Prénom…"
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+              />
               <div className="pl-results">
-                {filteredManual.map(p=>(
-                  <button key={p.id} className="pl-result" onClick={()=>add(p.id)}>
+                {filteredManual.map(p => (
+                  <button key={p.id} className="pl-result" onClick={() => add(p.id)}>
                     {persona(p)} {p.equipe_id ? <span className="pl-chip">EQ {p.equipe_id}</span> : null}
                   </button>
                 ))}
@@ -281,6 +435,12 @@ export default function PlanningPage(){
         </div>
       )}
 
+      {/* Actions de génération (si besoin) */}
+      {hasAnyRole('ADMIN', 'OFFICIER', 'OPE') && (
+        <div style={{ marginTop: 12 }}>
+          <button className="pl-btn" onClick={onGenerate}>⚙️ Générer le mois</button>
+        </div>
+      )}
     </div>
   )
 }

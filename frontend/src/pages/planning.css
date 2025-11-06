@@ -91,3 +91,18 @@
 
 .pl-suggests, .pl-results { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
 .pl-suggest, .pl-result { padding:8px 10px; border-radius:10px; border:1px solid #2e3a66; background:#0b0f20; color:#e9eeff; cursor:pointer; }
+
+.pl-garde.locked {
+  opacity: .7;
+  pointer-events: auto; /* on veut juste désactiver les boutons via disabled */
+}
+.pl-actions .pl-btn-mini[disabled],
+.pl-actions .pl-btn-danger-mini[disabled] {
+  opacity: .5;
+  cursor: not-allowed;
+}
+.pl-badge-ok {
+  margin-left: .5rem;
+  padding: .2rem .5rem;
+  border-radius: .5rem;
+}

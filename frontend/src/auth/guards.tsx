@@ -14,5 +14,6 @@ type RoleGuardProps = GuardProps & { roles: string[] };
 
 export function RoleGuard({ roles, children }: RoleGuardProps) {
   const { hasAnyRole } = useAuth();
-  return hasAnyRole(...roles) ? <>{children}</> : <Navigate to="/" replace />;
+  const ok = typeof hasAnyRole === 'function' ? hasAnyRole(...roles) : false;
+  return ok ? <>{children}</> : <Navigate to="/" replace />;
 }

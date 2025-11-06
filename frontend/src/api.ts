@@ -6,6 +6,7 @@ import axios, { AxiosError } from "axios";
 ============================ */
 
 export const api = axios.create({
+  // En dev : mets VITE_API_URL="http://127.0.0.1:8000" (ou configure un proxy Vite)
   baseURL: import.meta.env.VITE_API_URL || "http://127.0.0.1:8000",
 });
 
@@ -38,13 +39,28 @@ export type Personnel = {
   equipe_id?: number|null;
 };
 
+export type PersonnelCreatePayload =
+  Omit<Personnel, "id"> & { roles?: Role[] };
+
+export type PersonnelCreateResponse = {
+  personnel: Personnel;
+  temp_password: string;
+};
+
 export type Competence = { id: number; code?: string|null; nom: string; description?: string|null; };
 export type Equipe = { id: number; code: string; libelle: string; couleur?: string|null };
 export type Piquet = { id: number; code: string; libelle: string };
 
 export type Garde = {
-  id: number; date: string; slot: "JOUR"|"NUIT";
-  is_weekend: boolean; is_holiday: boolean; equipe_id?: number|null;
+  id: number;
+  date: string;
+  slot: "JOUR"|"NUIT";
+  is_weekend: boolean;
+  is_holiday: boolean;
+  equipe_id?: number|null;
+  // NEW: pour le verrou
+  validated?: boolean;
+  validated_at?: string | null;
 };
 
 export type Affectation = { id: number; garde_id: number; piquet_id: number; personnel_id: number; };
@@ -56,7 +72,6 @@ export type SuggestionMini = { id: number; nom: string; prenom: string; equipe_i
 ============================ */
 export async function login(email: string, password: string): Promise<{ access_token: string; token_type: string; roles: Role[] }>{
   const r = await api.post("/auth/login", { email, password });
-  // tolérant si le backend renvoie token au lieu de access_token
   const data = r.data || {};
   const token = data.access_token ?? data.token ?? data.jwt ?? null;
   if (!token) throw new Error("Réponse invalide du serveur (pas de token).");
@@ -98,7 +113,8 @@ export async function assignRoleToPersonnel(personnel_id: number, role: Role){
   const r = await api.post("/roles/assign", { personnel_id, role }); return r.data;
 }
 export async function removeRoleFromPersonnel(personnel_id: number, role: Role){
-  const r = await api.delete("/roles/assign", { params: { personnel_id, role } }); return r.data;
+  const r = await api.post("/roles/revoke", null, { params: { personnel_id, role } });
+  return r.data;
 }
 
 /* ============================
@@ -110,8 +126,10 @@ export async function listPersonnels(equipe_id?: number): Promise<Personnel[]>{
 export async function getPersonnel(id: number): Promise<Personnel>{
   const r = await api.get(`/personnels/${id}`); return r.data;
 }
-export async function createPersonnel(payload: Partial<Personnel>): Promise<Personnel>{
-  const r = await api.post("/personnels", payload); return r.data;
+
+export async function createPersonnel(payload: Partial<PersonnelCreatePayload>): Promise<PersonnelCreateResponse>{
+  const r = await api.post("/personnels", payload);
+  return r.data as PersonnelCreateResponse;
 }
 export async function updatePersonnel(id: number, payload: Partial<Personnel>): Promise<Personnel>{
   const r = await api.put(`/personnels/${id}`, payload); return r.data;
@@ -120,8 +138,8 @@ export async function deletePersonnel(id: number){
   const r = await api.delete(`/personnels/${id}`); return r.data;
 }
 export async function setPersonnelEquipe(personnel_id: number, equipe_id: number | null){
-  // si non dispo en PATCH, tu peux remplacer par PUT /personnels/{id}
-  const r = await api.patch(`/personnels/${personnel_id}/equipe`, { equipe_id }); return r.data;
+  const r = await api.put(`/personnels/${personnel_id}`, { equipe_id });
+  return r.data;
 }
 
 export async function deletePersonnelCompetenceByLink(link_id: number){
@@ -195,25 +213,22 @@ export async function deletePiquet(piquet_id: number) {
 }
 
 // ➕ Ajouter une compétence requise à un piquet
-// (le back attend: POST /piquets/{piquet_id}/exigences  body: { competence_id })
 export async function addCompetenceToPiquet(piquet_id: number, competence_id: number) {
   const r = await api.post(`/piquets/${piquet_id}/exigences`, { competence_id });
-  return r.data; // renvoie PiquetRead à jour
+  return r.data;
 }
 
 // 🗑️ Retirer une compétence requise d’un piquet
-// (le back attend: DELETE /piquets/{piquet_id}/exigences/{competence_id})
 export async function removeCompetenceFromPiquet(piquet_id: number, competence_id: number) {
   const r = await api.delete(`/piquets/${piquet_id}/exigences/${competence_id}`);
-  return r.data; // renvoie PiquetRead à jour
+  return r.data;
 }
 
 // Réordonner
 export async function reorderPiquets(ids: number[]) {
   const r = await api.put('/piquets/reorder', { piquet_ids: ids });
-  return r.data; // renvoie la liste à jour
+  return r.data;
 }
-
 
 /* ============================
    GARDES
@@ -226,26 +241,29 @@ export async function listGardes(params: { year: number; month: number; equipe_i
   return r.data as Garde[];
 }
 
+// Renvoie TOUTES les gardes du mois, avec ou sans équipe
+export async function listGardesAllMonth(year: number, month: number) {
+  const r = await api.get('/gardes/all', { params: { year, month } });
+  return r.data as Garde[];
+}
 
 export async function generateMonthAll(
   yearOrObj: number | string | { year: number | string; month: number | string },
   monthMaybe?: number | string
 ) {
   let body: { year: number; month: number };
-
   if (typeof yearOrObj === 'object' && yearOrObj !== null) {
     body = { year: Number(yearOrObj.year), month: Number(yearOrObj.month) };
   } else {
     body = { year: Number(yearOrObj), month: Number(monthMaybe) };
   }
-
   const r = await api.post('/gardes/generate_month_all', body);
   return r.data;
 }
 
 export async function generateMonth(year: number, month: number){
-  // variante semaine=NUIT uniquement
-  const r = await api.post("/gardes/generate_month", { year, month }); return r.data;
+  const r = await api.post("/gardes/generate_month", { year, month });
+  return r.data;
 }
 
 // Assigner une équipe à un jour/slot
@@ -260,6 +278,21 @@ export async function clearTeam(payload: { date: string; slot: 'JOUR'|'NUIT' }) 
   return r.data; // GardeRead
 }
 
+// ✅ Valider le mois (chef pour son équipe; admin/off pour tout)
+export async function validateMonth(payload: {year:number; month:number; equipe_id?:number}) {
+  const params: any = { annee: payload.year, mois: payload.month };
+  if (payload.equipe_id !== undefined) params.equipe_id = payload.equipe_id;
+  const r = await api.post('/gardes/valider-mois', null, { params });
+  return r.data;
+}
+
+// ✅ Dévalider le mois (admin/off uniquement)
+export async function unvalidateMonth(payload: { year: number; month: number; equipe_id?: number }) {
+  const params: any = { annee: payload.year, mois: payload.month };
+  if (payload.equipe_id !== undefined) params.equipe_id = payload.equipe_id;
+  const r = await api.post('/gardes/devalider-mois', null, { params });
+  return r.data;
+}
 
 export type MyUpcoming = {
   affectation_id: number;
@@ -269,9 +302,8 @@ export type MyUpcoming = {
   is_weekend: boolean;
   is_holiday: boolean;
   piquet: { id: number; code: string; libelle?: string | null };
-  equipe?: { id: number; code: string; libelle?: string | null } | null; // 🔹 ajouté
+  equipe?: { id: number; code: string; libelle?: string | null } | null;
 };
-
 
 // API
 export async function listMyUpcomingAffectations(limit = 10, fromISO?: string): Promise<MyUpcoming[]> {
@@ -285,25 +317,28 @@ export async function listMyUpcomingAffectations(limit = 10, fromISO?: string): 
    AFFECTATIONS
 ============================ */
 export async function listAffectations(garde_id?: number){
-  const r = await api.get("/affectations", { params: garde_id ? { garde_id } : {} }); return r.data as Affectation[];
+  const r = await api.get("/affectations", { params: garde_id ? { garde_id } : {} });
+  return r.data as Affectation[];
 }
 export async function createAffectation(payload: { garde_id: number; piquet_id: number; personnel_id: number }){
-  const r = await api.post("/affectations", payload); return r.data as Affectation;
+  const r = await api.post("/affectations", payload);
+  return r.data as Affectation;
 }
 export async function deleteAffectation(id: number){
-  const r = await api.delete(`/affectations/${id}`); return r.data;
+  const r = await api.delete(`/affectations/${id}`);
+  return r.data;
 }
 
 /* ============================
    SUGGESTIONS
 ============================ */
 export async function suggestPersonnels(garde_id: number, piquet_id: number): Promise<SuggestionMini[]>{
-  const r = await api.get(`/gardes/${garde_id}/suggest-personnels`, { params: { piquet_id } }); return r.data;
+  const r = await api.get(`/gardes/${garde_id}/suggest-personnels`, { params: { piquet_id } });
+  return r.data;
 }
 
 /* ============================
    ALIAS DE COMPATIBILITÉ
-   (pour coller aux noms attendus dans tes pages)
 ============================ */
 
 // PiquetsPage.tsx
@@ -338,9 +373,63 @@ export async function saveEquipe(payload: Partial<Equipe> & { id?: number }){
 }
 export async function getPiquets(){ return listPiquets(); }
 export async function savePiquet(payload: Partial<Piquet> & { id?: number }){
-  return payload.id ? updatePiquet(payload.id, payload) : createPiquet(payload as any);
+  // NOTE: tu avais un updatePiquet référencé dans d'autres projets.
+  // S'il te faut un update côté piquet, ajoute une route backend et exporte-la ici.
+  return payload.id ? Promise.reject(new Error("updatePiquet non implémenté")) : createPiquet(payload as any);
 }
 export async function getPersonnels(){ return listPersonnels(); }
 export async function savePersonnel(payload: Partial<Personnel> & { id?: number }){
   return payload.id ? updatePersonnel(payload.id, payload) : createPersonnel(payload as any);
+}
+
+
+// ============================
+// SETTINGS (admin)
+// ============================
+
+export type MailTemplates = {
+  admin_validation_subject: string;
+  admin_validation_html: string;   // HTML avec variables
+  user_validation_subject: string;
+  user_validation_html: string;    // HTML avec variables (inclut {{tableau_gardes}})
+};
+
+export type AppSettings = {
+  POSTGRES_DB: string;
+  POSTGRES_USER: string;
+  POSTGRES_PASSWORD: string;
+  POSTGRES_HOST?: string;
+  POSTGRES_PORT?: number;
+  CORS_ORIGINS: string[];
+  BACKEND_PORT?: number;
+  FRONTEND_PORT?: number;
+  TZ: string;
+  JWT_SECRET: string;
+  MAIL_USERNAME: string;
+  MAIL_PASSWORD: string;
+  MAIL_FROM: string;
+  MAIL_PORT: number;
+  MAIL_SERVER: string;
+  MAIL_FROM_NAME: string;
+  MAIL_TLS: boolean;
+  MAIL_SSL: boolean;
+  VITE_API_URL?: string;
+
+  // templates
+  mail_templates: MailTemplates;
+};
+
+export async function getAppSettings(): Promise<AppSettings> {
+  const r = await api.get("/settings");
+  return r.data as AppSettings;
+}
+
+export async function saveAppSettings(payload: AppSettings) {
+  const r = await api.put("/settings", payload);
+  return r.data;
+}
+
+export async function testEmail(to: string) {
+  const r = await api.post("/settings/test-email", { to });
+  return r.data;
 }

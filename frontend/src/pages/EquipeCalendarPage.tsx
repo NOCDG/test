@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import {
   listEquipes,
-  listGardes,
+  listGardesAllMonth,
   assignTeamToSlot,
-  generateMonthAll, // <= fonction à ajouter dans api.ts si pas déjà fait
+  generateMonthAll,
+  listGardes, // ✅ on récupère TOUTES les gardes du mois (avec ou sans équipe)
 } from '../api'
 import './equipe-calendar.css'
 
@@ -12,7 +13,7 @@ type Garde = {
   id:number
   date:string
   slot:'JOUR'|'NUIT'
-  equipe_id:number
+  equipe_id:number | null
   is_holiday:boolean
   is_weekend:boolean
 }
@@ -32,7 +33,7 @@ export default function EquipeCalendarPage() {
   const [busyGenAll, setBusyGenAll] = useState(false)
   const [loading, setLoading] = useState(false)
 
-  // Charge les équipes au montage
+  // Charge les équipes au montage (pour la liste de sélection)
   useEffect(() => {
     (async () => {
       try {
@@ -44,23 +45,11 @@ export default function EquipeCalendarPage() {
     })()
   }, [])
 
-  // Charge les gardes du mois pour TOUTES les équipes, puis fusionne :
-  // on garde une seule garde par (date, slot) → l’équipe “active”
+  // Charge les gardes du mois pour **toutes** les équipes (y compris sans équipe)
   async function loadMonth() {
-    if (equipes.length === 0) return
     setLoading(true)
     try {
-      const all: Garde[] = []
-      await Promise.all(
-        equipes.map(async (eq) => {
-          try {
-            const gs = await listGardes({ year, month, equipe_id: eq.id })
-            all.push(...gs)
-          } catch {
-            // ignore si aucune garde pour cette équipe
-          }
-        })
-      )
+      const all: Garde[] = await listGardesAllMonth(year, month) // ✅ un seul appel, pas de filtre d’équipe
       const map: Record<string, Garde> = {}
       for (const g of all) {
         map[`${g.date}|${g.slot}`] = g
@@ -71,7 +60,7 @@ export default function EquipeCalendarPage() {
     }
   }
 
-  useEffect(() => { loadMonth() }, [year, month, equipes])
+  useEffect(() => { loadMonth() }, [year, month])
 
   // Groupage: uniquement les jours qui ont AU MOINS un slot créé
   const groupedByDate = useMemo(() => {
@@ -143,8 +132,8 @@ export default function EquipeCalendarPage() {
     <div className="ec-container">
       <h2 className="ec-title">📅 Calendrier des équipes de garde</h2>
       <p className="ec-subtitle">
-        1) Créer toutes les gardes du mois pour **toutes** les équipes (NUIT en semaine, JOUR+NUIT les WE/JF).<br />
-        2) Choisir l’équipe **active** pour chaque slot existant.
+        1) Créer toutes les gardes du mois pour <b>toutes</b> les équipes (NUIT en semaine, JOUR+NUIT les WE/JF).<br />
+        2) Choisir l’équipe <b>active</b> pour chaque slot existant.
       </p>
 
       <div className="ec-toolbar">

@@ -1,3 +1,4 @@
+// src/App.tsx
 import React, { useEffect, useState } from 'react'
 import './styles.css'
 import Nav from './components/Nav'
@@ -15,7 +16,9 @@ import EquipeCalendarPage from './pages/EquipeCalendarPage'
 import Login from './pages/Login'
 import ProtectedRoute from './auth/ProtectedRoute'
 import { AuthProvider } from './auth/AuthContext'
-import Home from './pages/Home'            // ⬅️ nouvelle page d’accueil
+import Home from './pages/Home'
+import { RoleGuard } from './auth/guards'
+import AdminSettingsPage from './pages/AdminSettingsPage'   // ⬅️ NEW
 
 function CalendarView() {
   const now = new Date()
@@ -66,7 +69,7 @@ function AppRoutes() {
     <Routes>
       <Route path="/login" element={<Login />} />
 
-      {/* Accueil = Mes prochaines gardes */}
+      {/* Accueil : ouvert à tous les utilisateurs connectés */}
       <Route
         path="/"
         element={
@@ -79,15 +82,17 @@ function AppRoutes() {
         }
       />
 
-      {/* Ancienne vue calendrier globale (si tu veux la garder) */}
+      {/* Calendrier global — réservé encadrement */}
       <Route
         path="/calendrier"
         element={
           <ProtectedRoute>
-            <div className="app">
-              <Nav />
-              <CalendarView />
-            </div>
+            <RoleGuard roles={['ADMIN', 'OFFICIER', 'OPE']}>
+              <div className="app">
+                <Nav />
+                <CalendarView />
+              </div>
+            </RoleGuard>
           </ProtectedRoute>
         }
       />
@@ -96,65 +101,99 @@ function AppRoutes() {
         path="/personnels"
         element={
           <ProtectedRoute>
-            <div className="app">
-              <Nav />
-              <PersonnelsPage />
-            </div>
+            <RoleGuard roles={['ADMIN', 'OFFICIER', 'OPE']}>
+              <div className="app">
+                <Nav />
+                <PersonnelsPage />
+              </div>
+            </RoleGuard>
           </ProtectedRoute>
         }
       />
+
       <Route
         path="/equipes"
         element={
           <ProtectedRoute>
-            <div className="app">
-              <Nav />
-              <EquipesPage />
-            </div>
+            <RoleGuard roles={['ADMIN', 'OFFICIER', 'OPE']}>
+              <div className="app">
+                <Nav />
+                <EquipesPage />
+              </div>
+            </RoleGuard>
           </ProtectedRoute>
         }
       />
+
       <Route
         path="/competences"
         element={
           <ProtectedRoute>
-            <div className="app">
-              <Nav />
-              <CompetencesPage />
-            </div>
+            <RoleGuard roles={['ADMIN', 'OFFICIER', 'OPE']}>
+              <div className="app">
+                <Nav />
+                <CompetencesPage />
+              </div>
+            </RoleGuard>
           </ProtectedRoute>
         }
       />
+
       <Route
         path="/piquets"
         element={
           <ProtectedRoute>
-            <div className="app">
-              <Nav />
-              <PiquetsPage />
-            </div>
+            <RoleGuard roles={['ADMIN', 'OFFICIER', 'OPE']}>
+              <div className="app">
+                <Nav />
+                <PiquetsPage />
+              </div>
+            </RoleGuard>
           </ProtectedRoute>
         }
       />
+
+      {/* Planification — accessible CHEF_EQUIPE & ADJ aussi */}
       <Route
         path="/planning"
         element={
           <ProtectedRoute>
-            <div className="app">
-              <Nav />
-              <PlanningPage />
-            </div>
+            <RoleGuard roles={['ADMIN', 'OFFICIER', 'OPE', 'CHEF_EQUIPE', 'ADJ_CHEF_EQUIPE']}>
+              <div className="app">
+                <Nav />
+                <PlanningPage />
+              </div>
+            </RoleGuard>
           </ProtectedRoute>
         }
       />
+
+      {/* Calendrier par équipe — réservé encadrement */}
       <Route
         path="/calendrier-equipe"
         element={
           <ProtectedRoute>
-            <div className="app">
-              <Nav />
-              <EquipeCalendarPage />
-            </div>
+            <RoleGuard roles={['ADMIN', 'OFFICIER', 'OPE']}>
+              <div className="app">
+                <Nav />
+                <EquipeCalendarPage />
+              </div>
+            </RoleGuard>
+          </ProtectedRoute>
+        }
+      />
+
+      {/* ⚙️ Paramètres — ADMIN seulement */}
+      <Route
+        path="/admin/settings"
+        element={
+          <ProtectedRoute>
+            <RoleGuard roles={['ADMIN']}>
+              <div className="app">
+                <Nav />
+                <AdminSettingsPage />
+              </div>
+            </RoleGuard>
           </ProtectedRoute>
         }
       />

@@ -24,6 +24,9 @@ class GardeRead(BaseModel):
     model_config = {"from_attributes": True}
     @field_serializer("slot")
     def serialize_slot(self, v): return getattr(v, "value", v)
+    validated: bool
+    validated_at: Optional[datetime] = None
+
 
 class GenerateMonthRequest(BaseModel):
     year: int
