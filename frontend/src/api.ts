@@ -414,6 +414,7 @@ export type AppSettings = {
   MAIL_TLS: boolean;
   MAIL_SSL: boolean;
   VITE_API_URL?: string;
+  MAIL_NOTIFY_TO: string;
 
   // templates
   mail_templates: MailTemplates;

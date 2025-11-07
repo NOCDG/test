@@ -82,8 +82,10 @@ export default function AdminSettingsPage() {
     setSaving(true);
     try {
       await saveAppSettings(settings);
+      const fresh = await getAppSettings();     // ← rechargement pour l’état source de vérité
+      setSettings(normalizeSettings(fresh));
       alert("Paramètres enregistrés ✅");
-    } catch (e: any) {
+    } catch (e:any) {
       alert(e?.message || "Erreur d’enregistrement");
     } finally {
       setSaving(false);
@@ -182,6 +184,14 @@ export default function AdminSettingsPage() {
               </label>
               <label>MAIL_FROM_NAME
                 <input className="as-input" value={settings.MAIL_FROM_NAME} onChange={e=>update({MAIL_FROM_NAME:e.target.value})}/>
+              </label>
+              <label>MAIL_NOTIFY_TO (notification validation)
+                <input
+                  className="as-input"
+                  value={settings.MAIL_NOTIFY_TO || ""}
+                  onChange={e => update({ MAIL_NOTIFY_TO: e.target.value })}
+                  placeholder="ex: chef.de.centre@exemple.fr"
+                />
               </label>
               <label>MAIL_SERVER
                 <input className="as-input" value={settings.MAIL_SERVER} onChange={e=>update({MAIL_SERVER:e.target.value})}/>

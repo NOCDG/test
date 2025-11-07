@@ -11,6 +11,8 @@ import Toolbar from './components/Toolbar'
 import CalendarGrid from './components/CalendarGrid'
 import PersonChip from './components/PersonChip'
 import PlanningPage from './pages/PlanningPage'
+import SaisieGardesPage from './pages/SaisieGardesPage'
+import VisionGardesPage from './pages/VisionGardesPage'
 import { listPersonnels, generateMonth } from './api'
 import EquipeCalendarPage from './pages/EquipeCalendarPage'
 import Login from './pages/Login'
@@ -182,6 +184,34 @@ function AppRoutes() {
           </ProtectedRoute>
         }
       />
+
+        <Route
+          path="/saisies-gardes"
+          element={
+            <ProtectedRoute>
+              <RoleGuard roles={['ADMIN','OFFICIER','OPE']}>
+                <div className="app">
+                  <Nav />
+                  <SaisieGardesPage />
+                </div>
+              </RoleGuard>
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/vision-gardes"
+          element={
+            <ProtectedRoute>
+              <RoleGuard roles={['ADMIN','OFFICIER','OPE']}>
+                <div className="app">
+                  <Nav />
+                  <VisionGardesPage />
+                </div>
+              </RoleGuard>
+            </ProtectedRoute>
+          }
+        />
 
       {/* ⚙️ Paramètres — ADMIN seulement */}
       <Route

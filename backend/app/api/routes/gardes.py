@@ -14,7 +14,7 @@ from app.core.security import (
     get_current_user,
     ensure_can_validate_for_team,
     ensure_admin_off,
-    ensure_can_modify_garde,
+    ensure_can_modify_garde, require_roles
 )
 from app.db.models import (
     Garde, Holiday, Slot, Equipe,
@@ -39,8 +39,8 @@ def _is_holiday(db: Session, d: date_type) -> bool:
 
 
 # ---------- GET /gardes (liste par année/mois (+ filtre équipe optionnel)) ----------
-@router.get("", response_model=list[GardeRead])
-@router.get("/", response_model=list[GardeRead])
+@router.get("", response_model=list[GardeRead], dependencies=[Depends(require_roles("ADMIN","OFFICIER","OPE","CHEF_EQUIPE","ADJ_CHEF_EQUIPE"))])
+@router.get("/", response_model=list[GardeRead], dependencies=[Depends(require_roles("ADMIN","OFFICIER","OPE","CHEF_EQUIPE","ADJ_CHEF_EQUIPE"))])
 def list_gardes(
     year: int = Query(..., ge=1970, le=2100),
     month: int = Query(..., ge=1, le=12),
@@ -66,7 +66,7 @@ def list_gardes(
     return rows
 
 
-@router.get("/all", response_model=list[GardeRead])
+@router.get("/all", response_model=list[GardeRead], dependencies=[Depends(require_roles("ADMIN","OFFICIER","OPE","CHEF_EQUIPE","ADJ_CHEF_EQUIPE"))])
 def list_gardes_all_month(
     year: int = Query(..., ge=1970, le=2100),
     month: int = Query(..., ge=1, le=12),
@@ -90,7 +90,7 @@ def list_gardes_all_month(
 
 
 # ---------- POST /gardes/generate_month (crée les gardes du mois SANS équipe) ----------
-@router.post("/generate_month", response_model=list[GardeRead])
+@router.post("/generate_month", response_model=list[GardeRead], dependencies=[Depends(require_roles("ADMIN","OFFICIER","OPE"))])
 def generate_month(payload: GenerateMonthRequest, db: Session = Depends(get_session)):
     first = date_type(payload.year, payload.month, 1)
     last = date_type(payload.year, payload.month, calendar.monthrange(payload.year, payload.month)[1])
@@ -167,7 +167,7 @@ def delete_garde(
 
 
 # ---------- PUT /gardes/assign_team (affecter l’équipe d’un jour/slot) ----------
-@router.put("/assign_team", response_model=GardeRead)
+@router.put("/assign_team", response_model=GardeRead, dependencies=[Depends(require_roles("ADMIN","OFFICIER","OPE"))])
 def assign_team(
     payload: AssignTeamRequest,
     db: Session = Depends(get_session),
@@ -193,7 +193,7 @@ def assign_team(
 
 
 # ---------- PUT /gardes/clear_team (retirer l’équipe d’un jour/slot) ----------
-@router.put("/clear_team", response_model=GardeRead)
+@router.put("/clear_team", response_model=GardeRead, dependencies=[Depends(require_roles("ADMIN","OFFICIER","OPE"))])
 def clear_team(
     payload: AssignTeamRequest,
     db: Session = Depends(get_session),

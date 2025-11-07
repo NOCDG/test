@@ -62,8 +62,8 @@ export default function Nav() {
         {can("ADMIN") && item("/admin/settings", "⚙️ Paramètres")} 
 
         {/* 🔹 Nouvelle page OPE : Saisie des gardes */}
-        {can("OPE", "ADMIN") && item("/ope/saisie-gardes", "🧾 Saisie gardes")}
-        {can("OPE", "ADMIN") && item("/ope/planning-lite", "📋 Planning (lecture seule)")}
+        {can("ADMIN","OFFICIER","OPE") && item("/saisies-gardes", "📝 Saisies gardes")}
+        {can("ADMIN","OFFICIER","OPE") && item("/vision-gardes", "👁️ Vision gardes")}
       </div>
 
       {/* --- Zone droite : utilisateur + logout --- */}

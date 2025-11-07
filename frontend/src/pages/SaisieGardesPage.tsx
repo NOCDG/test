@@ -40,18 +40,17 @@ export default function SaisieGardesPage() {
     })();
   }, []);
 
+  // charge le mois (⚠️ on ne filtre plus : on prend tout)
   async function loadMonth() {
     setLoading(true);
     try {
-      const gs = await listGardes({ year, month }); // OPE voit tout
+      const gs = await listGardes({ year, month }); // ← toutes les gardes
       setGardes(gs);
 
       const map: Record<number, Affectation[]> = {};
-      await Promise.all(
-        gs.map(async (g) => {
-          map[g.id] = await listAffectations(g.id);
-        })
-      );
+      await Promise.all(gs.map(async (g) => {
+        map[g.id] = await listAffectations(g.id);
+      }));
       setAffByGarde(map);
     } finally {
       setLoading(false);
@@ -119,12 +118,17 @@ export default function SaisieGardesPage() {
 
   // rend un bloc (JOUR/NUIT) avec 2 sections : Piquets / Astreinte, par équipe
   function renderSlotBlock(label: "JOUR" | "NUIT", garde: Garde | null) {
+    const validated = garde ? Boolean((garde as any).validated) : false;
+    const validatedAt = garde && (garde as any).validated_at
+      ? new Date((garde as any).validated_at).toLocaleString()
+      : null;
+
     // helper pour générer lignes d’une section selon filtre astreinte ou non
     const sectionRows = (wantAstreinte: boolean) => (
       <div className="sg-eq-table">
         {orderedEquipes.map((eq) => {
           const names: string[] = [];
-          if (garde) {
+          if (garde && validated) { // ⬅️ on ne remplit les noms que si la garde est validée
             const affs = affByGarde[garde.id] || [];
             for (const a of affs) {
               const pers = personnels.find((x) => x.id === a.personnel_id);
@@ -166,11 +170,13 @@ export default function SaisieGardesPage() {
               <span className="sg-equipe-assigned">
                 {garde.equipe_id ? (eqById.get(garde.equipe_id)?.code || `EQ#${garde.equipe_id}`) : "—"}
               </span>
-              {garde.validated ? (
-                <span className="sg-badge-ok" title={garde.validated_at ? `Validée le ${new Date(garde.validated_at).toLocaleString()}` : "Validée"}>
+              {validated ? (
+                <span className="sg-badge-ok" title={validatedAt ? `Validée le ${validatedAt}` : "Validée"}>
                   ✅ Validée
                 </span>
-              ) : null}
+              ) : (
+                <span className="sg-badge-bad" title="Non validée">❌ Non validée</span>
+              )}
             </>
           ) : (
             <span className="sg-muted">— Aucune garde —</span>
@@ -188,6 +194,7 @@ export default function SaisieGardesPage() {
     );
   }
 
+  // ====== RENDU ======
   if (!allowed) {
     return (
       <div className="sg-container">
@@ -199,7 +206,7 @@ export default function SaisieGardesPage() {
 
   return (
     <div className="sg-container">
-      <h2 className="sg-title">🧾 Saisie gardes — vue par gardes (par équipes)</h2>
+      <h2 className="sg-title">🧾 Saisie gardes</h2>
 
       {/* Barre de sélection */}
       <div className="sg-toolbar">
@@ -222,22 +229,26 @@ export default function SaisieGardesPage() {
 
       {loading && <div className="sg-muted">Chargement…</div>}
 
-      {!loading && gardesByDate.length === 0 && (
-        <div className="sg-empty">Aucune garde pour ce mois.</div>
-      )}
-
       {/* Liste par jour */}
-      <div className="sg-grid">
-        {gardesByDate.map(([iso, pair]) => (
-          <div className="sg-day" key={iso}>
-            <div className="sg-day-head">{formatDate(iso)}</div>
+      {!loading && (
+        <>
+          {gardesByDate.length === 0 ? (
+            <div className="sg-empty">Aucune garde pour ce mois.</div>
+          ) : (
+            <div className="sg-grid">
+              {gardesByDate.map(([iso, pair]) => (
+                <div className="sg-day" key={iso}>
+                  <div className="sg-day-head">{formatDate(iso)}</div>
 
-            {/* n’affiche que les gardes existantes */}
-            {pair.jour && renderSlotBlock("JOUR", pair.jour)}
-            {pair.nuit && renderSlotBlock("NUIT", pair.nuit)}
-          </div>
-        ))}
-      </div>
+                  {/* n’affiche que les gardes existantes (NUIT semaine, JOUR+NUIT WE/JF) */}
+                  {pair.jour && renderSlotBlock("JOUR", pair.jour)}
+                  {pair.nuit && renderSlotBlock("NUIT", pair.nuit)}
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }

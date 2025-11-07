@@ -209,3 +209,23 @@
 .sg-list li:last-child {
   border-bottom: none;
 }
+
+.pl-badge-ok {
+  margin-left: .5rem;
+  padding: .2rem .5rem;
+  border-radius: .5rem;
+  background: #166534; /* vert foncé */
+  color: #dcfce7;      /* vert très clair */
+  font-weight: 700;
+  border: 1px solid #14532d;
+}
+
+.pl-badge-bad {
+  margin-left: .5rem;
+  padding: .2rem .5rem;
+  border-radius: .5rem;
+  background: #7f1d1d; /* rouge foncé */
+  color: #ffe4e6;
+  font-weight: 700;
+  border: 1px solid #7f1d1d;
+}

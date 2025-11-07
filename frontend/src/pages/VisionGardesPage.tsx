@@ -6,7 +6,7 @@ import {
 } from '../api'
 import './planning.css'
 
-export default function PlanningReadOnlyPage(){
+export default function VisionGardesPage(){
   const now = new Date()
   const [year, setYear] = useState(now.getFullYear())
   const [month, setMonth] = useState(now.getMonth()+1)
@@ -34,8 +34,10 @@ export default function PlanningReadOnlyPage(){
   async function loadMonth(){
     setLoading(true)
     try{
+      // ← NE PAS FILTRER : on garde toutes les gardes
       const gs:Garde[] = await listGardes({ year, month })
       setGardes(gs)
+
       const map: Record<number, Affectation[]> = {}
       await Promise.all(gs.map(async g=>{ map[g.id] = await listAffectations(g.id) }))
       setAffByGarde(map)
@@ -71,9 +73,9 @@ export default function PlanningReadOnlyPage(){
 
   return (
     <div className="pl-container">
-      <h2 className="pl-title">🗓️ Planning (lecture seule)</h2>
+      <h2 className="pl-title">🗓️ PIQUETS </h2>
 
-      {/* Barre de sélection (sans équipe, sans validation) */}
+      {/* Barre de sélection */}
       <div className="pl-toolbar">
         <select value={month} onChange={e=>setMonth(Number(e.target.value))}>
           {Array.from({length:12}, (_,i)=>i+1).map(m=>
@@ -92,67 +94,79 @@ export default function PlanningReadOnlyPage(){
         </button>
       </div>
 
+      {loading && <div className="pl-muted">Chargement…</div>}
+
       {/* Grille des jours */}
-      <div className="pl-grid">
-        {daysGrouped.length === 0 && (
-          <div className="pl-empty">Aucune garde pour ce mois.</div>
-        )}
+      {!loading && (
+        <div className="pl-grid">
+          {daysGrouped.length === 0 && (
+            <div className="pl-empty">Aucune garde pour ce mois.</div>
+          )}
 
-        {daysGrouped.map(([iso, gs]) => {
-          const gJour = gs.find(g => g.slot === 'JOUR') || null
-          const gNuit = gs.find(g => g.slot === 'NUIT') || null
-          const badge = gs[0]?.is_holiday ? 'JF' : (gs[0]?.is_weekend ? 'WE' : null)
+          {daysGrouped.map(([iso, gs]) => {
+            const gJour = gs.find(g => g.slot === 'JOUR') || null
+            const gNuit = gs.find(g => g.slot === 'NUIT') || null
+            const badge = gs[0]?.is_holiday ? 'JF' : (gs[0]?.is_weekend ? 'WE' : null)
 
-          const renderCard = (g: Garde | null) => {
-            if (!g) return null
-            return (
-              <div key={g.id} className="pl-day">
-                <div className="pl-day-head">
-                  <div className="pl-date">{formatDate(g.date)} — <b>{g.slot}</b></div>
-                  {badge && <span className="pl-chip">{badge}</span>}
-                </div>
+            const renderCard = (g: Garde | null) => {
+              if (!g) return null
+              const validated = Boolean((g as any).validated)
+              const validatedAt = (g as any).validated_at ? new Date((g as any).validated_at).toLocaleString() : null
 
-                <div className={`pl-garde ${g.slot === 'JOUR' ? 'day' : 'night'}`}>
-                  <div className="pl-garde-head">
-                    <b>{g.slot}</b>
-                    {/* pas de bouton/checkbox ici */}
+              return (
+                <div key={g.id} className="pl-day">
+                  <div className="pl-day-head">
+                    <div className="pl-date">{formatDate(g.date)} — <b>{g.slot}</b></div>
+                    {badge && <span className="pl-chip">{badge}</span>}
+                    {validated ? (
+                      <span className="pl-badge-ok" title={validatedAt ? `Validée le ${validatedAt}` : 'Validée'}>
+                        ✅ Validée
+                      </span>
+                    ) : (
+                      <span className="pl-badge-bad" title="Non validée">❌ Non validée</span>
+                    )}
                   </div>
 
-                  <div className="pl-rows">
-                    {piquets.map(p => {
-                      const aff = affFor(g.id, p.id)
-                      const person = aff
-                        ? allPersonnels.find(x => x.id === aff.personnel_id)
-                        : undefined
-                      return (
-                        <div key={p.id} className="pl-row">
-                          <div className="pl-piquet" title={piquetLib(p)}>{piquetCode(p)}</div>
-                          <div className="pl-assignee">
-                            {person ? (
-                              <span className="pl-pill">{persona(person)}</span>
-                            ) : (
-                              <span className="pl-empty-small">—</span>
-                            )}
+                  <div className={`pl-garde ${g.slot === 'JOUR' ? 'day' : 'night'}`}>
+                    <div className="pl-garde-head">
+                      <b>{g.slot}</b>
+                    </div>
+
+                    <div className="pl-rows">
+                      {piquets.map(p => {
+                        const aff = affFor(g.id, p.id)
+                        const person = aff
+                          ? allPersonnels.find(x => x.id === aff.personnel_id)
+                          : undefined
+                        return (
+                          <div key={p.id} className="pl-row">
+                            <div className="pl-piquet" title={piquetLib(p)}>{piquetCode(p)}</div>
+                            <div className="pl-assignee">
+                              {validated && person ? (
+                                <span className="pl-pill">{persona(person)}</span>
+                              ) : (
+                                <span className="pl-empty-small">—</span>
+                              )}
+                            </div>
                           </div>
-                          {/* pas de colonne actions */}
-                        </div>
-                      )
-                    })}
+                        )
+                      })}
+                    </div>
                   </div>
                 </div>
-              </div>
-            )
-          }
+              )
+            }
 
-          return (
-            <React.Fragment key={iso}>
-              {/* n’affiche que les gardes existantes (NUIT semaine, JOUR+NUIT WE/JF) */}
-              {gJour && renderCard(gJour)}
-              {gNuit && renderCard(gNuit)}
-            </React.Fragment>
-          )
-        })}
-      </div>
+            return (
+              <React.Fragment key={iso}>
+                {/* n’affiche que les gardes existantes (NUIT semaine, JOUR+NUIT WE/JF) */}
+                {gJour && renderCard(gJour)}
+                {gNuit && renderCard(gNuit)}
+              </React.Fragment>
+            )
+          })}
+        </div>
+      )}
     </div>
   )
 }

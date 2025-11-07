@@ -4,7 +4,7 @@ from typing import List
 from sqlalchemy import select, and_
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy.exc import IntegrityError
-
+from app.core.security import require_roles
 from app.api.deps import get_session
 from app.db.models import Piquet, PiquetCompetence, Competence
 from app.schemas.piquet import PiquetCreate, PiquetRead, CompetenceMini
@@ -47,8 +47,8 @@ def create_piquet(payload: PiquetCreate, db: Session = Depends(get_session)):
     p = db.scalar(_query_piquet_with_exigences(db).where(Piquet.id == p.id))
     return _to_read_schema(p)
 
-@router.get("/", response_model=list[PiquetRead])
-@router.get("", response_model=list[PiquetRead])
+@router.get("/", response_model=list[PiquetRead], dependencies=[Depends(require_roles("ADMIN","OFFICIER","OPE","CHEF_EQUIPE","ADJ_CHEF_EQUIPE"))])
+@router.get("", response_model=list[PiquetRead], dependencies=[Depends(require_roles("ADMIN","OFFICIER","OPE","CHEF_EQUIPE","ADJ_CHEF_EQUIPE"))])
 def list_piquets(db: Session = Depends(get_session)):
     rows = db.execute(_query_piquet_with_exigences(db)).unique().scalars().all()
     return [_to_read_schema(p) for p in rows]

@@ -1,116 +1,149 @@
 # app/core/mailer.py
+from __future__ import annotations
 import os
 import smtplib
-from email.mime.text import MIMEText
 from email.utils import formataddr
-from dotenv import load_dotenv
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+from typing import Iterable, Optional
+from sqlalchemy.orm import Session
 
-# Charger le .env
-load_dotenv()
-
-MAIL_USERNAME = os.getenv("MAIL_USERNAME")
-MAIL_PASSWORD = os.getenv("MAIL_PASSWORD")
-MAIL_FROM = os.getenv("MAIL_FROM", MAIL_USERNAME)
-MAIL_FROM_NAME = os.getenv("MAIL_FROM_NAME", "Feuille de Garde")
-MAIL_PORT = int(os.getenv("MAIL_PORT", 587))
-MAIL_SERVER = os.getenv("MAIL_SERVER", "smtp.gmail.com")
-MAIL_TLS = os.getenv("MAIL_TLS", "True").lower() == "true"
-MAIL_SSL = os.getenv("MAIL_SSL", "False").lower() == "true"
+try:
+    # si ton modèle Alembic existe
+    from app.db.models import AppSetting  # type: ignore
+except Exception:
+    AppSetting = None  # le mailer restera fonctionnel via os.environ
 
 
-def send_mail(to_email: str, subject: str, html_body: str, plain_text: str = None):
+# ——————————————————————————————————————
+# Helpers lecture settings (DB -> ENV -> défaut)
+# ——————————————————————————————————————
+def _get_db_setting(db: Optional[Session], key: str) -> Optional[str]:
+    if db is None or AppSetting is None:
+        return None
+    row = db.query(AppSetting).filter(AppSetting.key == key).first()
+    if not row:
+        return None
+    val = row.value
+    # value peut être texte ou JSON; on convertit en str simple quand utile
+    if isinstance(val, (dict, list)):
+        # pas utile ici; on retourne None pour forcer env
+        return None
+    return str(val) if val is not None else None
+
+
+def get_setting(db: Optional[Session], key: str, default: Optional[str] = None) -> Optional[str]:
+    return _get_db_setting(db, key) or os.getenv(key) or default
+
+
+# ——————————————————————————————————————
+# Const d’expo pour compat (utilisée par gardes.py)
+# NB: on ne tape pas la DB au import. Juste un défaut lisible.
+# ——————————————————————————————————————
+MAIL_FROM_NAME = os.getenv("MAIL_FROM_NAME", "GARDE SPV - CSP SAINT-LÔ")
+
+
+# ——————————————————————————————————————
+# Envoi d’e-mail HTML
+# ——————————————————————————————————————
+def send_mail(
+    to: str | Iterable[str],
+    subject: str,
+    html: str,
+    *,
+    db: Optional[Session] = None,
+    reply_to: Optional[str] = None,
+) -> None:
     """
-    Envoie un mail HTML avec fallback texte.
+    Envoie un e-mail HTML via SMTP (TLS recommandé).
+    Lit d’abord les paramètres en BDD (table app_settings), sinon variables d’environnement.
     """
-    msg = MIMEText(html_body, "html", "utf-8")
+    username = get_setting(db, "MAIL_USERNAME", "")
+    password = get_setting(db, "MAIL_PASSWORD", "")
+    mail_from = get_setting(db, "MAIL_FROM", username) or ""
+    mail_from_name = get_setting(db, "MAIL_FROM_NAME", MAIL_FROM_NAME) or MAIL_FROM_NAME
+    server_host = get_setting(db, "MAIL_SERVER", "smtp.gmail.com") or "smtp.gmail.com"
+    server_port = int(get_setting(db, "MAIL_PORT", "587") or "587")
+    use_tls = (get_setting(db, "MAIL_TLS", "True") or "True").lower() == "true"
+    use_ssl = (get_setting(db, "MAIL_SSL", "False") or "False").lower() == "true"
+
+    if isinstance(to, str):
+        recipients = [to]
+    else:
+        recipients = list(to)
+
+    msg = MIMEMultipart("alternative")
     msg["Subject"] = subject
-    msg["From"] = formataddr((MAIL_FROM_NAME, MAIL_FROM))
-    msg["To"] = to_email
+    msg["From"] = formataddr((mail_from_name, mail_from))
+    msg["To"] = ", ".join(recipients)
+    if reply_to:
+        msg["Reply-To"] = reply_to
 
-    try:
-        if MAIL_SSL:
-            with smtplib.SMTP_SSL(MAIL_SERVER, MAIL_PORT) as server:
-                server.login(MAIL_USERNAME, MAIL_PASSWORD)
-                server.send_message(msg)
-        else:
-            with smtplib.SMTP(MAIL_SERVER, MAIL_PORT) as server:
-                if MAIL_TLS:
-                    server.starttls()
-                server.login(MAIL_USERNAME, MAIL_PASSWORD)
-                server.send_message(msg)
-        print(f"[MAIL] ✅ Email HTML envoyé à {to_email}")
-    except Exception as e:
-        print(f"[MAIL] ❌ Erreur lors de l'envoi de l'email : {e}")
+    msg.attach(MIMEText(html, "html", "utf-8"))
+
+    if use_ssl:
+        with smtplib.SMTP_SSL(server_host, server_port) as smtp:
+            if username and password:
+                smtp.login(username, password)
+            smtp.sendmail(mail_from, recipients, msg.as_string())
+    else:
+        with smtplib.SMTP(server_host, server_port) as smtp:
+            if use_tls:
+                smtp.starttls()
+            if username and password:
+                smtp.login(username, password)
+            smtp.sendmail(mail_from, recipients, msg.as_string())
 
 
-def build_validation_html(
-    person_fullname: str,
-    mois_nom: str,
-    equipe_nom: str,
-    validator_fullname: str,
-    footer_name: str,
-    gardes_rows: list[tuple[str, str, str]] | None = None,
-) -> str:
-    """
-    Construit le corps HTML du mail de validation.
-    - gardes_rows : liste de tuples (date_str, slot, piquet_lib)
-    """
-
-    rows_html = ""
-    if gardes_rows:
-        for date_str, slot, piquet in gardes_rows:
-            rows_html += f"""
-            <tr>
-              <td style="padding:6px 8px;border-bottom:1px solid #ddd;">{date_str}</td>
-              <td style="padding:6px 8px;border-bottom:1px solid #ddd;">{slot}</td>
-              <td style="padding:6px 8px;border-bottom:1px solid #ddd;">{piquet}</td>
-            </tr>
-            """
-
-    table_html = (
-        f"""
-        <table style="width:100%;border-collapse:collapse;margin-top:15px;">
-          <thead style="background:#e9eefc;">
-            <tr>
-              <th align="left" style="padding:8px;border-bottom:2px solid #ccc;">Date</th>
-              <th align="left" style="padding:8px;border-bottom:2px solid #ccc;">Créneau</th>
-              <th align="left" style="padding:8px;border-bottom:2px solid #ccc;">Piquet</th>
-            </tr>
-          </thead>
-          <tbody>{rows_html}</tbody>
-        </table>
-        """ if gardes_rows else
-        "<p>Vous n'avez aucune garde affectée sur ce mois.</p>"
-    )
-
+# ——————————————————————————————————————
+# Templates / utilitaires
+# ——————————————————————————————————————
+def build_validation_html(mois_label: str, equipe_label: str, validateur: str) -> str:
+    """Petit gabarit HTML propre pour le mail d’info admin."""
     return f"""
-    <html>
-    <body style="font-family:Arial, sans-serif; background-color:#f4f6fa; padding:0; margin:0;">
-      <div style="max-width:600px;margin:30px auto;background:white;border-radius:10px;overflow:hidden;box-shadow:0 2px 6px rgba(0,0,0,0.15);">
-        <div style="background:#c1121f;padding:20px;text-align:center;color:white;">
-          <h2 style="margin:0;">🚒 GARDE SPV – CSP SAINT-LÔ</h2>
-        </div>
-        <div style="padding:20px;color:#0b0f20;">
-          <p>Bonjour{(' ' + person_fullname) if person_fullname else ''},</p>
-          <p>
-            La <strong>feuille de garde du mois de {mois_nom}</strong> a été validée par
-            <strong>{validator_fullname}</strong> pour l’équipe <strong>{equipe_nom}</strong>.
-          </p>
-          <p style="margin-top:10px;">
-            Voici la liste de vos gardes pour ce mois :
-          </p>
-
-          {table_html}
-
-          <p style="margin-top:25px;color:#555;">
-            Bien cordialement,<br>
-            <strong>{footer_name}</strong>
-          </p>
-        </div>
-        <div style="background:#0b0f20;color:#aaa;padding:10px;text-align:center;font-size:12px;">
-          Message automatique – ne pas répondre
-        </div>
-      </div>
-    </body>
-    </html>
-    """
+<!doctype html>
+<html lang="fr">
+  <body style="margin:0;padding:0;background:#0b1020;font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif;color:#eaf1ff;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#0b1020;padding:24px 0;">
+      <tr><td align="center">
+        <table role="presentation" width="620" cellspacing="0" cellpadding="0" style="background:#0d1226;border:1px solid #243166;border-radius:12px;overflow:hidden">
+          <tr>
+            <td style="background:#1a2c6e;color:#fff;padding:18px 20px;font-weight:700;font-size:16px;">
+              GARDE SPV – Confirmation de validation
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:20px">
+              <p style="margin:0 0 8px 0;font-size:15px;color:#b9c6ff;">Bonjour,</p>
+              <p style="margin:0 0 14px 0;font-size:15px;">
+                La feuille de garde du mois de <b>{mois_label}</b> a été <b>validée</b> pour l’équipe <b>{equipe_label}</b>.
+              </p>
+              <table role="presentation" cellspacing="0" cellpadding="0" style="margin:14px 0;border-collapse:separate;border-spacing:0 8px;font-size:14px;">
+                <tr>
+                  <td style="color:#9fb2ff;padding-right:12px;">Équipe :</td>
+                  <td style="color:#eaf1ff;"><b>{equipe_label}</b></td>
+                </tr>
+                <tr>
+                  <td style="color:#9fb2ff;padding-right:12px;">Mois :</td>
+                  <td style="color:#eaf1ff;"><b>{mois_label}</b></td>
+                </tr>
+                <tr>
+                  <td style="color:#9fb2ff;padding-right:12px;">Validée par :</td>
+                  <td style="color:#eaf1ff;"><b>{validateur}</b></td>
+                </tr>
+              </table>
+              <p style="margin:14px 0 0 0;font-size:14px;color:#9fb2ff;">Bien cordialement,</p>
+              <p style="margin:0;font-size:14px;">{MAIL_FROM_NAME}</p>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:12px 20px;background:#0b0f20;color:#8ea0d9;font-size:12px;">
+              Ce message est envoyé automatiquement par l’application de gestion des feuilles de garde.
+            </td>
+          </tr>
+        </table>
+      </td></tr>
+    </table>
+  </body>
+</html>
+""".strip()

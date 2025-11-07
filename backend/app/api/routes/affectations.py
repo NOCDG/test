@@ -7,7 +7,7 @@ from sqlalchemy import select, func
 from sqlalchemy.orm import Session, joinedload
 
 from app.api.deps import get_session
-from app.core.security import get_current_user, ensure_can_modify_garde
+from app.core.security import get_current_user, ensure_can_modify_garde, require_roles
 from app.db.models import Affectation, Garde, Piquet, Personnel, Personnel as PersonnelModel
 from app.schemas.affectation import AffectationCreate, AffectationRead
 from app.services.planning import has_all_required_competences, would_make_three_in_a_row
@@ -17,7 +17,7 @@ from pydantic import BaseModel
 router = APIRouter(prefix="/affectations", tags=["affectations"])
 
 
-@router.get("", response_model=list[AffectationRead])
+@router.get("", response_model=list[AffectationRead], dependencies=[Depends(require_roles("ADMIN","OFFICIER","OPE","CHEF_EQUIPE","ADJ_CHEF_EQUIPE"))])
 def list_affectations(
     garde_id: int | None = Query(None),
     db: Session = Depends(get_session)
@@ -28,7 +28,7 @@ def list_affectations(
     return db.scalars(q.order_by(Affectation.garde_id)).all()
 
 
-@router.post("", response_model=AffectationRead)
+@router.post("", response_model=AffectationRead, dependencies=[Depends(require_roles("ADMIN","OFFICIER","OPE","CHEF_EQUIPE","ADJ_CHEF_EQUIPE"))])
 def create_affectation(
     payload: AffectationCreate,
     db: Session = Depends(get_session),
@@ -141,7 +141,7 @@ def mine_upcoming_affectations(
     return out
 
 
-@router.delete("/{affectation_id}")
+@router.delete("/{affectation_id}", dependencies=[Depends(require_roles("ADMIN","OFFICIER","OPE","CHEF_EQUIPE","ADJ_CHEF_EQUIPE"))])
 def delete_affectation(
     affectation_id: int,
     db: Session = Depends(get_session),

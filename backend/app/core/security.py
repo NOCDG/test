@@ -121,3 +121,15 @@ def ensure_can_modify_garde(user: Personnel, garde: Garde) -> None:
     if getattr(garde, "validated", False) and not user_has_any_role(user, (RoleEnum.ADMIN, RoleEnum.OFFICIER)):
         # 423 Locked = ressource verrouillée (logique métier)
         raise HTTPException(status_code=423, detail="Garde validée : modification réservée à ADMIN/OFFICIER")
+    
+def user_has_any_role(user: Personnel, *roles: str) -> bool:
+    wanted = set(roles)
+    have = { (r.role.value if hasattr(r.role, "value") else str(r.role)) for r in (user.roles or []) }
+    return bool(wanted & have)
+
+def require_roles(*roles: str):
+    def _dep(user: Personnel = Depends(get_current_user)):
+        if not user_has_any_role(user, *roles):
+            raise HTTPException(status_code=403, detail="Droits insuffisants")
+        return user
+    return _dep

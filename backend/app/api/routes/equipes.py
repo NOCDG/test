@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-
+from app.core.security import require_roles
 from app.api.deps import get_session
 from app.db.models import Equipe
 from app.schemas.equipe import EquipeCreate, EquipeRead, EquipeUpdate
@@ -22,8 +22,8 @@ def create_equipe(payload: EquipeCreate, db: Session = Depends(get_session)):
     db.refresh(e)
     return e
 
-@router.get("/", response_model=list[EquipeRead])
-@router.get("", response_model=list[EquipeRead])
+@router.get("/", response_model=list[EquipeRead], dependencies=[Depends(require_roles("ADMIN","OFFICIER","OPE","CHEF_EQUIPE","ADJ_CHEF_EQUIPE"))])
+@router.get("", response_model=list[EquipeRead], dependencies=[Depends(require_roles("ADMIN","OFFICIER","OPE","CHEF_EQUIPE","ADJ_CHEF_EQUIPE"))])
 def list_equipes(db: Session = Depends(get_session)):
     return db.scalars(select(Equipe).order_by(Equipe.code)).all()
 

@@ -11,6 +11,7 @@ from sqlalchemy import (
     Integer,
     String,
     UniqueConstraint,
+    JSON,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -222,3 +223,8 @@ class AppConfig(Base):
     __tablename__ = "app_config"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
     data: Mapped[dict] = mapped_column(SAJSON, default=dict)
+
+class AppSetting(Base):
+    __tablename__ = "app_settings"
+    key: Mapped[str]   = mapped_column(String(100), primary_key=True)
+    value: Mapped[dict | str | int | bool | None] = mapped_column(JSON, nullable=True)
